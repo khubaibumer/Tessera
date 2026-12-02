@@ -23,6 +23,7 @@ function(tessera_add_compile_fail_test name source define_name)
 endfunction()
 
 tessera_add_test(tessera_phase1_core_test test_phase1_core.cpp unit)
+tessera_add_test(tessera_phase2_driver_dialect_test test_phase2_driver_dialect.cpp unit)
 
 tessera_add_compile_fail_test(compile_fail_duplicate_codec compile_fail/invalid_codec_cases.cpp CASE_DUPLICATE_CODEC)
 tessera_add_compile_fail_test(compile_fail_optional_storage compile_fail/invalid_codec_cases.cpp CASE_OPTIONAL_STORAGE)
