@@ -1,0 +1,13 @@
+build/
+build-*/
+cmake-build-*/
+.idea/
+.vscode/
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.bak
+*.tmp
+Testing/
+out/

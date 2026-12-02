@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Tessera-Commercial
+
+function(tessera_add_test target source label)
+    add_executable(${target} ${source})
+    target_link_libraries(${target} PRIVATE Tessera::tessera tessera_warnings GTest::gtest_main)
+    gtest_discover_tests(${target}
+        DISCOVERY_MODE PRE_TEST
+        PROPERTIES TIMEOUT 60 LABELS ${label}
+    )
+endfunction()
+
+function(tessera_add_compile_fail_test name source define_name)
+    add_test(
+        NAME ${name}
+        COMMAND ${CMAKE_CXX_COMPILER}
+            -std=c++20
+            -fsyntax-only
+            -I${CMAKE_SOURCE_DIR}/include
+            -D${define_name}
+            ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+    )
+    set_tests_properties(${name} PROPERTIES WILL_FAIL TRUE LABELS compile_fail)
+endfunction()
+
+tessera_add_test(tessera_phase1_core_test test_phase1_core.cpp unit)
+
+tessera_add_compile_fail_test(compile_fail_duplicate_codec compile_fail/invalid_codec_cases.cpp CASE_DUPLICATE_CODEC)
+tessera_add_compile_fail_test(compile_fail_optional_storage compile_fail/invalid_codec_cases.cpp CASE_OPTIONAL_STORAGE)
+tessera_add_compile_fail_test(compile_fail_string_view_storage compile_fail/invalid_codec_cases.cpp CASE_STRING_VIEW_STORAGE)
+tessera_add_compile_fail_test(compile_fail_bad_decoder_return compile_fail/invalid_codec_cases.cpp CASE_BAD_DECODER_RETURN)
+tessera_add_compile_fail_test(compile_fail_non_enum_text_codec compile_fail/invalid_codec_cases.cpp CASE_NON_ENUM_TEXT_CODEC)

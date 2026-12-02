@@ -1,0 +1,373 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Tessera-Commercial
+#pragma once
+
+/// @file metadata.hpp
+/// @brief Zero-overhead compile-time table, column, constraint, and sequence metadata (pure C++20).
+
+#include "field_codec.hpp"
+#include "tmp.hpp"
+
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+
+namespace tessera
+{
+    /// @brief Column-level schema flags specifying constraints and indexing options.
+    enum FieldFlags : uint32_t
+    {
+        NONE          = 0,
+        PRIMARY_KEY   = 1U << 0,
+        AUTOINCREMENT = 1U << 1,
+        NOT_NULL      = 1U << 2,
+        UNIQUE        = 1U << 3,
+        INDEXED       = 1U << 4
+    };
+
+    constexpr FieldFlags operator|(FieldFlags a, FieldFlags b) noexcept
+    {
+        return static_cast<FieldFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
+    }
+
+    constexpr FieldFlags operator&(FieldFlags a, FieldFlags b) noexcept
+    {
+        return static_cast<FieldFlags>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
+    }
+
+    constexpr FieldFlags operator~(FieldFlags a) noexcept
+    {
+        return static_cast<FieldFlags>(~static_cast<uint32_t>(a));
+    }
+
+    /// @brief Compile-time descriptor for one mapped column.
+    template <typename Class, typename Type, typename CodecType = detail::NoCodec>
+    struct FieldMeta
+    {
+        Type Class::*member_ptr;
+        const char *name;
+        uint32_t flags;
+        [[no_unique_address]] CodecType codec{};
+
+        using class_type = Class;
+        using value_type = Type;
+        using codec_type = CodecType;
+    };
+
+    /// @brief Multi-column UNIQUE constraint descriptor.
+    template <typename Class, typename... Types>
+    struct UniqueConstraint
+    {
+        std::tuple<Types Class::*...> members;
+    };
+
+    /// @brief Single- or multi-column INDEX / UNIQUE INDEX descriptor.
+    template <bool Unique, typename Class, typename... Types>
+    struct IndexConstraint
+    {
+        const char *name;
+        std::tuple<Types Class::*...> members;
+    };
+
+    /// @brief Foreign key reference action.
+    enum class ReferentialAction
+    {
+        NoAction,
+        Restrict,
+        Cascade,
+        SetNull,
+        SetDefault
+    };
+
+    /// @brief Declarative foreign key constraint descriptor.
+    template <typename Class, typename Type, typename RefClass, typename RefType>
+    struct ForeignKeyConstraint
+    {
+        Type Class::*member;
+        RefType RefClass::*ref_member;
+        ReferentialAction on_delete = ReferentialAction::NoAction;
+        ReferentialAction on_update = ReferentialAction::NoAction;
+    };
+
+    namespace detail
+    {
+        template <typename T>
+        struct IsUniqueConstraint : std::false_type
+        {
+        };
+
+        template <typename Class, typename... Types>
+        struct IsUniqueConstraint<UniqueConstraint<Class, Types...>> : std::true_type
+        {
+        };
+
+        template <typename T>
+        struct IsIndexConstraint : std::false_type
+        {
+            static constexpr bool unique = false;
+        };
+
+        template <bool Unique, typename Class, typename... Types>
+        struct IsIndexConstraint<IndexConstraint<Unique, Class, Types...>> : std::true_type
+        {
+            static constexpr bool unique = Unique;
+        };
+
+        template <typename T>
+        struct IsForeignKeyConstraint : std::false_type
+        {
+        };
+
+        template <typename Class, typename Type, typename RefClass, typename RefType>
+        struct IsForeignKeyConstraint<ForeignKeyConstraint<Class, Type, RefClass, RefType>> : std::true_type
+        {
+        };
+
+        template <typename Table, typename Class, typename Type, typename CodecType>
+        constexpr auto RebindField(const FieldMeta<Class, Type, CodecType> &field)
+        {
+            static_assert(std::is_same_v<Table, Class> || std::is_base_of_v<Class, Table>,
+                          "Mapped field must belong to the table struct or one of its public base classes");
+            return FieldMeta<Table, Type, CodecType>{
+                static_cast<Type Table::*>(field.member_ptr), field.name, field.flags, field.codec};
+        }
+
+        template <typename Table, typename... Fields>
+        constexpr auto RebindFields(const std::tuple<Fields...> &fields)
+        {
+            return std::apply(
+                [](const auto &...field)
+                {
+                    return std::make_tuple(RebindField<Table>(field)...);
+                },
+                fields);
+        }
+
+        template <typename Class, typename Type, typename... Options>
+        constexpr auto MakeConfiguredField(Type Class::*member_ptr, const char *name, Options... options)
+        {
+            static_assert(((std::is_same_v<std::decay_t<Options>, FieldFlags> || is_field_codec_v<Options>) && ...),
+                          "TESSERA_FIELD options must be FieldFlags, EnumTextCodec(), or Codec(encoder, decoder)");
+            static_assert((size_t{0} + ... + size_t{is_field_codec_v<Options>}) <= 1,
+                          "TESSERA_FIELD permits at most one codec per field");
+
+            uint32_t flags = NONE;
+            [[maybe_unused]] auto collectFlag = [&](auto opt)
+            {
+                if constexpr (std::is_same_v<std::decay_t<decltype(opt)>, FieldFlags>)
+                {
+                    flags |= static_cast<uint32_t>(opt);
+                }
+            };
+            (collectFlag(options), ...);
+
+            auto codecs = FilterTuple<IsFieldCodec>(std::make_tuple(options...));
+            if constexpr (std::tuple_size_v<decltype(codecs)> == 0)
+            {
+                return FieldMeta<Class, Type, NoCodec>{member_ptr, name, flags, {}};
+            }
+            else
+            {
+                const auto codec = std::get<0>(codecs);
+                using CodecT = std::decay_t<decltype(codec)>;
+                using Storage = typename FieldCodecTraits<UnwrapOptionalT<Type>, CodecT>::storage_type;
+                static_assert(CodecStorage<Storage>, "Unsupported field codec storage type");
+                if ((flags & static_cast<uint32_t>(AUTOINCREMENT)) != 0)
+                {
+                    throw std::invalid_argument("AUTOINCREMENT cannot be combined with a field codec");
+                }
+                return FieldMeta<Class, Type, CodecT>{member_ptr, name, flags, codec};
+            }
+        }
+
+        /// @brief Auto-named column: derives SQL column name from the member token.
+        template <typename Class, typename Type, typename... Options>
+        requires((std::is_same_v<std::decay_t<Options>, FieldFlags> || is_field_codec_v<Options>) && ...)
+        constexpr auto MakeSqlField(Type Class::*member_ptr, const char *exprStr, Options... options)
+        {
+            return MakeConfiguredField(member_ptr, ExtractMemberName(exprStr), options...);
+        }
+
+        /// @brief Explicitly aliased column: uses the supplied SQL column name.
+        template <typename Class, typename Type, typename... Options>
+        constexpr auto MakeSqlField(Type Class::*member_ptr, const char *, const char *explicitName, Options... options)
+        {
+            return MakeConfiguredField(member_ptr, explicitName, options...);
+        }
+
+        template <typename Class, typename... Types>
+        constexpr auto MakeUniqueConstraint(Types Class::*...members)
+        {
+            return UniqueConstraint<Class, Types...>{std::make_tuple(members...)};
+        }
+
+        template <bool Unique, typename Class, typename... Types>
+        constexpr auto MakeIndexConstraint(const char *name, Types Class::*...members)
+        {
+            return IndexConstraint<Unique, Class, Types...>{name, std::make_tuple(members...)};
+        }
+
+        template <typename Class, typename Type, typename RefClass, typename RefType>
+        constexpr auto MakeForeignKeyConstraint(Type Class::*member,
+                                                RefType RefClass::*ref_member,
+                                                ReferentialAction on_delete = ReferentialAction::NoAction,
+                                                ReferentialAction on_update = ReferentialAction::NoAction)
+        {
+            return ForeignKeyConstraint<Class, Type, RefClass, RefType>{member, ref_member, on_delete, on_update};
+        }
+
+        /// @brief Finds the mapped FieldMeta for a member pointer on Table and invokes visitor(field).
+        template <typename Table, typename Class, typename Type, typename Visitor>
+        void VisitField(Type Class::*member, Visitor &&visitor)
+        {
+            static_assert(is_table_v<Table>, "Table must be registered with TESSERA_TABLE");
+            static_assert(std::is_same_v<Table, Class> || std::is_base_of_v<Class, Table>,
+                          "Member pointer does not belong to Table or its bases");
+            const auto target = static_cast<Type Table::*>(member);
+            bool found = false;
+            ForEach(TableTraits<Table>::fields, [&](const auto &field)
+            {
+                if constexpr (std::is_same_v<decltype(field.member_ptr), Type Table::*>)
+                {
+                    if (field.member_ptr == target)
+                    {
+                        visitor(field);
+                        found = true;
+                    }
+                }
+            });
+            if (!found)
+            {
+                throw std::invalid_argument("Unknown mapped field pointer");
+            }
+        }
+
+        template <typename Table, typename Member, ParameterBinder Binder, typename Value>
+        void BindMember(Member member, Binder &binder, int index, const Value &value)
+        {
+            VisitField<Table>(member, [&](const auto &field)
+            {
+                BindField(field, binder, index, value);
+            });
+        }
+
+        template <typename Result, typename Table, typename Member, RowReader Reader>
+        Result ExtractMember(Member member, const Reader &reader, int col)
+        {
+            std::optional<Result> result;
+            VisitField<Table>(member, [&](const auto &field)
+            {
+                using Field = std::decay_t<decltype(field)>;
+                using Source = typename Field::value_type;
+                if constexpr (!has_field_codec_v<Field>)
+                {
+                    if constexpr (ExtractableType<Result>)
+                    {
+                        result.emplace(TypeBinding<Result>::Extract(reader, col));
+                    }
+                    else
+                    {
+                        throw std::invalid_argument("Projection destination requires TypeBinding extraction support");
+                    }
+                }
+                else if constexpr (std::is_constructible_v<Result, Source>)
+                {
+                    result.emplace(ExtractField(field, reader, col));
+                }
+                else
+                {
+                    throw std::invalid_argument("Projection destination must accept the decoded source field type");
+                }
+            });
+            return std::move(*result);
+        }
+
+        template <typename Table, typename Member>
+        void CheckMemberOperation(Member member, std::string_view operation)
+        {
+            VisitField<Table>(member, [&](const auto &field)
+            {
+                CheckFieldOperation(field, operation);
+            });
+        }
+
+        /// @brief Compile-time count of fields matching a flag mask.
+        template <typename Table>
+        consteval size_t PrimaryKeyCount()
+        {
+            size_t count = 0;
+            ForEach(TableTraits<Table>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    ++count;
+                }
+            });
+            return count;
+        }
+    } // namespace detail
+} // namespace tessera
+
+/// @brief Defines a mapped column with optional SQL alias, FieldFlags, and at most one per-field Codec.
+#define TESSERA_FIELD(MEM_PTR, ...) \
+    ::tessera::detail::MakeSqlField(MEM_PTR, #MEM_PTR __VA_OPT__(, ) __VA_ARGS__)
+
+/// @brief Registers a struct as a mapped ORM table.
+#define TESSERA_TABLE(STRUCT_TYPE, TABLE_NAME, ...)                                                                    \
+    namespace tessera                                                                                                  \
+    {                                                                                                                  \
+        template <>                                                                                                    \
+        struct TableTraits<STRUCT_TYPE>                                                                                \
+        {                                                                                                              \
+            using type = STRUCT_TYPE;                                                                                  \
+            static constexpr const char *name = TABLE_NAME;                                                            \
+            static constexpr auto fields =                                                                             \
+                ::tessera::detail::RebindFields<STRUCT_TYPE>(::std::make_tuple(__VA_ARGS__));                          \
+        };                                                                                                             \
+    }
+
+/// @brief Declares a composite UNIQUE constraint inside TESSERA_CONSTRAINTS.
+#define TESSERA_UNIQUE(...) \
+    ::tessera::detail::MakeUniqueConstraint(__VA_ARGS__)
+
+/// @brief Declares a non-unique INDEX inside TESSERA_CONSTRAINTS.
+#define TESSERA_INDEX(NAME, ...) \
+    ::tessera::detail::MakeIndexConstraint<false>(NAME, __VA_ARGS__)
+
+/// @brief Declares a UNIQUE INDEX inside TESSERA_CONSTRAINTS.
+#define TESSERA_UNIQUE_INDEX(NAME, ...) \
+    ::tessera::detail::MakeIndexConstraint<true>(NAME, __VA_ARGS__)
+
+/// @brief Declares a FOREIGN KEY constraint inside TESSERA_CONSTRAINTS.
+#define TESSERA_FOREIGN_KEY(...) \
+    ::tessera::detail::MakeForeignKeyConstraint(__VA_ARGS__)
+
+/// @brief Registers table-level constraints (UNIQUE, INDEX, UNIQUE INDEX, FOREIGN KEY) for a mapped table.
+#define TESSERA_CONSTRAINTS(STRUCT_TYPE, ...)                                                                          \
+    namespace tessera                                                                                                  \
+    {                                                                                                                  \
+        template <>                                                                                                    \
+        struct TableConstraints<STRUCT_TYPE>                                                                           \
+        {                                                                                                              \
+            static constexpr auto constraints = ::std::make_tuple(__VA_ARGS__);                                        \
+        };                                                                                                             \
+    }
+
+/// @brief Binds a table's directly-declared integer primary key to a cross-table shared sequence.
+#define TESSERA_SHARED_SEQUENCE(SEQUENCE_NAME, MEM_PTR)                                                                \
+    TESSERA_SHARED_SEQUENCE_FOR(::tessera::member_class_t<decltype(MEM_PTR)>, SEQUENCE_NAME, MEM_PTR)
+
+/// @brief Binds a table's (possibly inherited) integer primary key to a cross-table shared sequence.
+#define TESSERA_SHARED_SEQUENCE_FOR(STRUCT_TYPE, SEQUENCE_NAME, MEM_PTR)                                               \
+    namespace tessera                                                                                                  \
+    {                                                                                                                  \
+        template <>                                                                                                    \
+        struct SharedSequenceTraits<STRUCT_TYPE>                                                                       \
+        {                                                                                                              \
+            static constexpr const char *name = SEQUENCE_NAME;                                                         \
+            static constexpr auto member = MEM_PTR;                                                                    \
+        };                                                                                                             \
+    }
