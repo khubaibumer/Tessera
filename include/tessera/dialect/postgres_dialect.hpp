@@ -22,6 +22,7 @@ namespace tessera
         static constexpr char kQuoteChar = '"';
         static constexpr bool kIndexedPlaceholders = true;
         static constexpr bool kSupportsReturning = true;
+        static constexpr bool kAutoIncUsesNullBind = false;
         static constexpr std::string_view kDefaultSchema = "public";
         static constexpr std::string_view kTempSchema = "pg_temp";
 

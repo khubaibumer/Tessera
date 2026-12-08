@@ -387,6 +387,7 @@ namespace tessera
 
         static constexpr bool kRequiresConnectionLock = true;
         static constexpr bool kSupportsTempTables = true;
+        static constexpr bool kSupportsSchemaInspection = true;
 
         SqliteDriver() = default;
         ~SqliteDriver() { Close(); }

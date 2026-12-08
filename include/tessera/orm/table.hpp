@@ -1,0 +1,847 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Tessera-Commercial
+#pragma once
+
+/// @file table.hpp
+/// @brief Zero-overhead, dialect-aware Table<T, Driver> CRUD, lookup, and Upsert interface.
+
+#include "../core/metadata.hpp"
+#include "../dialect/sql_builder.hpp"
+#include "../schema/schema_generator.hpp"
+#include "database.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <tuple>
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+namespace tessera
+{
+    /// @brief Explicit conflict target for UPSERT operations.
+    template <typename Class, typename... MemberTypes>
+    struct ConflictTarget
+    {
+        std::tuple<MemberTypes Class::*...> members;
+    };
+
+    /// @brief Builds an explicit UPSERT conflict target from one or more mapped member pointers.
+    template <typename Class, typename... MemberTypes>
+    constexpr auto OnConflict(MemberTypes Class::*...members)
+    {
+        return ConflictTarget<Class, MemberTypes...>{std::make_tuple(members...)};
+    }
+
+    /// @brief Type-safe CRUD and query handle for a mapped table on Database<Driver>.
+    template <MappedTable T, DatabaseDriverConcept Driver>
+    class Table
+    {
+    public:
+        using row_type = T;
+        using driver_type = Driver;
+        using dialect_type = typename Driver::dialect_type;
+
+        explicit Table(Database<Driver> &db, bool isTemp = false) noexcept
+            : db_(db)
+            , isTemp_(isTemp)
+        {
+        }
+
+        [[nodiscard]] Database<Driver> &DatabaseRef() const noexcept { return db_; }
+        [[nodiscard]] bool IsTemp() const noexcept { return isTemp_; }
+
+        // ---------------------------------------------------------------------
+        // Insert (Stage / Write)
+        // ---------------------------------------------------------------------
+
+        /// @brief Inserts a row without starting a transaction.
+        int64_t Stage(const T &item)
+        {
+            return StageInsertImpl(item);
+        }
+
+        /// @brief Inserts a row without starting a transaction and writes back its generated AUTOINCREMENT key.
+        int64_t Stage(T &item)
+        {
+            const int64_t rowid = StageInsertImpl(item);
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                if constexpr (std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
+                {
+                    if ((field.flags & AUTOINCREMENT) != 0 && item.*(field.member_ptr) == 0)
+                    {
+                        item.*(field.member_ptr) = static_cast<FieldType>(rowid);
+                    }
+                }
+            });
+            return rowid;
+        }
+
+        /// @brief Stages multiple rows in order without starting a transaction.
+        void Stage(const std::vector<T> &items)
+        {
+            for (const auto &item : items)
+            {
+                (void)Stage(item);
+            }
+        }
+
+        /// @brief Inserts a row inside an immediate transaction.
+        int64_t Write(const T &item)
+        {
+            Transaction<Driver> tx(db_);
+            const int64_t rowid = Stage(item);
+            tx.Commit();
+            return rowid;
+        }
+
+        /// @brief Inserts a row inside an immediate transaction and writes back its generated key.
+        int64_t Write(T &item)
+        {
+            Transaction<Driver> tx(db_);
+            const int64_t rowid = Stage(item);
+            tx.Commit();
+            return rowid;
+        }
+
+        /// @brief Inserts multiple rows atomically in a single transaction.
+        void Write(const std::vector<T> &items)
+        {
+            Transaction<Driver> tx(db_);
+            Stage(items);
+            tx.Commit();
+        }
+
+        // ---------------------------------------------------------------------
+        // Upsert (StageUpsert / Upsert)
+        // ---------------------------------------------------------------------
+
+        bool StageUpsert(const T &item)
+        {
+            return StageUpsertWithColumns(item, PrimaryKeyColumns());
+        }
+
+        template <typename... MemberTypes>
+        bool StageUpsert(const T &item, const ConflictTarget<T, MemberTypes...> &target)
+        {
+            return StageUpsertWithColumns(item, ResolveConflictColumns(target));
+        }
+
+        bool StageUpsert(const std::vector<T> &items)
+        {
+            const auto cols = PrimaryKeyColumns();
+            bool changed = false;
+            for (const auto &item : items)
+            {
+                changed = StageUpsertWithColumns(item, cols) || changed;
+            }
+            return changed;
+        }
+
+        template <typename... MemberTypes>
+        bool StageUpsert(const std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
+        {
+            const auto cols = ResolveConflictColumns(target);
+            bool changed = false;
+            for (const auto &item : items)
+            {
+                changed = StageUpsertWithColumns(item, cols) || changed;
+            }
+            return changed;
+        }
+
+        bool Upsert(const T &item)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(item);
+            tx.Commit();
+            return changed;
+        }
+
+        template <typename... MemberTypes>
+        bool Upsert(const T &item, const ConflictTarget<T, MemberTypes...> &target)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(item, target);
+            tx.Commit();
+            return changed;
+        }
+
+        bool Upsert(const std::vector<T> &items)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(items);
+            tx.Commit();
+            return changed;
+        }
+
+        template <typename... MemberTypes>
+        bool Upsert(const std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(items, target);
+            tx.Commit();
+            return changed;
+        }
+
+        // ---------------------------------------------------------------------
+        // Update / Remove / Delete / Clear
+        // ---------------------------------------------------------------------
+
+        /// @brief Updates all non-primary-key columns of the row matching item's primary key.
+        bool Update(const T &item)
+        {
+            auto lock = db_.LockWrite();
+            const std::string &sql = GetUpdateSql(isTemp_);
+            if (sql.empty())
+            {
+                return false;
+            }
+
+            auto stmt = db_.AcquireStatement(sql);
+            auto &binder = stmt.Binder();
+            int index = 1;
+
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) == 0)
+                {
+                    detail::BindField(field, binder, index++, item.*(field.member_ptr));
+                }
+            });
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    detail::BindField(field, binder, index++, item.*(field.member_ptr));
+                }
+            });
+
+            (void)stmt.Step();
+            return db_.AffectedRows() != 0;
+        }
+
+        /// @brief Deletes the row matching item's primary key.
+        bool Remove(const T &item)
+        {
+            auto lock = db_.LockWrite();
+            const std::string &sql = GetRemoveSql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            auto &binder = stmt.Binder();
+
+            int index = 1;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    detail::BindField(field, binder, index++, item.*(field.member_ptr));
+                }
+            });
+
+            (void)stmt.Step();
+            return db_.AffectedRows() != 0;
+        }
+
+        bool Delete(const T &item) { return Remove(item); }
+
+        /// @brief Deletes all rows in the table.
+        int64_t Clear()
+        {
+            auto lock = db_.LockWrite();
+            const std::string &sql = GetClearSql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            (void)stmt.Step();
+            return db_.AffectedRows();
+        }
+
+        // ---------------------------------------------------------------------
+        // Point Lookups & Whole-Table Reads
+        // ---------------------------------------------------------------------
+
+        template <typename KeyType>
+        [[nodiscard]] std::optional<T> FindById(const KeyType &id)
+        {
+            static_assert(detail::PrimaryKeyCount<T>() == 1, "FindById requires exactly one primary key column");
+            return FindByKey(id);
+        }
+
+        template <typename... Keys>
+        [[nodiscard]] std::optional<T> FindByKey(const Keys &...keys)
+        {
+            static_assert(sizeof...(Keys) == detail::PrimaryKeyCount<T>(),
+                          "FindByKey argument count must match primary key column count");
+
+            auto lock = db_.LockRead();
+            const std::string &sql = GetFindByKeySql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            auto &binder = stmt.Binder();
+
+            BindKeys(binder, keys...);
+
+            if (stmt.Step() != StepResult::Row)
+            {
+                return std::nullopt;
+            }
+            return ExtractRow(stmt.Reader());
+        }
+
+        [[nodiscard]] std::vector<T> All()
+        {
+            auto lock = db_.LockRead();
+            const std::string &sql = GetSelectAllSql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            std::vector<T> rows;
+            while (stmt.Step() == StepResult::Row)
+            {
+                rows.push_back(ExtractRow(stmt.Reader()));
+            }
+            return rows;
+        }
+
+        [[nodiscard]] std::optional<T> First()
+        {
+            auto lock = db_.LockRead();
+            const std::string &sql = GetSelectFirstSql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            if (stmt.Step() != StepResult::Row)
+            {
+                return std::nullopt;
+            }
+            return ExtractRow(stmt.Reader());
+        }
+
+        [[nodiscard]] int64_t Count()
+        {
+            auto lock = db_.LockRead();
+            const std::string &sql = GetCountAllSql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            if (stmt.Step() != StepResult::Row)
+            {
+                throw DatabaseError(ErrorCategory::Unknown, 0, 0, "Expected scalar count result", sql);
+            }
+            return stmt.Reader().GetInt64(0);
+        }
+
+    private:
+        template <RowReader Reader>
+        static T ExtractRow(const Reader &reader)
+        {
+            T item{};
+            int col = 0;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                item.*(field.member_ptr) = detail::ExtractField(field, reader, col++);
+            });
+            return item;
+        }
+
+        template <ParameterBinder Binder, typename... Keys>
+        static void BindKeys(Binder &binder, const Keys &...keys)
+        {
+            const auto keyTuple = std::tie(keys...);
+            int bindIdx = 1;
+            size_t keyCursor = 0;
+
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    BindTupleElementAt(field, binder, bindIdx++, keyTuple, keyCursor++);
+                }
+            });
+        }
+
+        template <typename Field, ParameterBinder Binder, typename Tuple, size_t I = 0>
+        static void BindTupleElementAt(const Field &field, Binder &binder, int bindIdx,
+                                       const Tuple &tuple, size_t target)
+        {
+            if constexpr (I < std::tuple_size_v<Tuple>)
+            {
+                if (I == target)
+                {
+                    detail::BindField(field, binder, bindIdx, std::get<I>(tuple));
+                    return;
+                }
+                BindTupleElementAt<Field, Binder, Tuple, I + 1>(field, binder, bindIdx, tuple, target);
+            }
+        }
+
+        [[nodiscard]] static bool HasZeroAutoIncrementKey(const T &item) noexcept
+        {
+            bool zeroAutoInc = false;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                if constexpr (std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
+                {
+                    if ((field.flags & AUTOINCREMENT) != 0 && item.*(field.member_ptr) == 0)
+                    {
+                        zeroAutoInc = true;
+                    }
+                }
+            });
+            return zeroAutoInc;
+        }
+
+        int64_t StageInsertImpl(const T &item)
+        {
+            auto lock = db_.LockWrite();
+
+            if constexpr (!dialect_type::kAutoIncUsesNullBind)
+            {
+                if (HasZeroAutoIncrementKey(item))
+                {
+                    const std::string &sql = GetInsertAutoIncSql(isTemp_);
+                    auto stmt = db_.AcquireStatement(sql);
+                    auto &binder = stmt.Binder();
+                    int index = 1;
+                    detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+                    {
+                        if ((field.flags & AUTOINCREMENT) == 0)
+                        {
+                            detail::BindField(field, binder, index++, item.*(field.member_ptr));
+                        }
+                    });
+                    if (stmt.Step() == StepResult::Row)
+                    {
+                        return stmt.Reader().GetInt64(0);
+                    }
+                    return db_.LastInsertRowId();
+                }
+            }
+
+            const std::string &sql = GetInsertSql(isTemp_);
+            auto stmt = db_.AcquireStatement(sql);
+            auto &binder = stmt.Binder();
+            int index = 1;
+
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                if constexpr (dialect_type::kAutoIncUsesNullBind &&
+                              std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
+                {
+                    if ((field.flags & AUTOINCREMENT) != 0 && item.*(field.member_ptr) == 0)
+                    {
+                        binder.BindNull(index++);
+                        return;
+                    }
+                }
+                detail::BindField(field, binder, index++, item.*(field.member_ptr));
+            });
+
+            (void)stmt.Step();
+            return db_.LastInsertRowId();
+        }
+
+        bool StageUpsertWithColumns(const T &item, const std::vector<std::string> &conflictColumns)
+        {
+            auto lock = db_.LockWrite();
+            const std::string sql = BuildUpsertSql(isTemp_, conflictColumns);
+            auto stmt = db_.AcquireStatement(sql);
+            auto &binder = stmt.Binder();
+
+            int index = 1;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                if constexpr (dialect_type::kAutoIncUsesNullBind &&
+                              std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
+                {
+                    if ((field.flags & AUTOINCREMENT) != 0 && item.*(field.member_ptr) == 0)
+                    {
+                        binder.BindNull(index++);
+                        return;
+                    }
+                }
+                detail::BindField(field, binder, index++, item.*(field.member_ptr));
+            });
+
+            (void)stmt.Step();
+            return db_.AffectedRows() != 0;
+        }
+
+        static std::vector<std::string> PrimaryKeyColumns()
+        {
+            std::vector<std::string> cols;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    cols.emplace_back(field.name);
+                }
+            });
+            if (cols.empty())
+            {
+                throw std::invalid_argument("Upsert requires a primary key or explicit OnConflict target");
+            }
+            return cols;
+        }
+
+        static std::string ColumnsSignature(const std::vector<std::string> &cols)
+        {
+            std::string sig;
+            for (const auto &c : cols)
+            {
+                sig += std::to_string(c.size()) + ":" + c;
+            }
+            return sig;
+        }
+
+        template <typename... MemberTypes>
+        static std::vector<std::string> ResolveConflictColumns(const ConflictTarget<T, MemberTypes...> &target)
+        {
+            std::vector<std::string> cols;
+            std::apply(
+                [&](auto... member)
+                {
+                    auto add = [&](auto m)
+                    {
+                        detail::VisitField<T>(m, [&](const auto &field) { cols.emplace_back(field.name); });
+                    };
+                    (add(member), ...);
+                },
+                target.members);
+
+            if (cols.empty())
+            {
+                throw std::invalid_argument("Conflict target requires at least one column");
+            }
+
+            const std::string requested = ColumnsSignature(cols);
+            bool valid = false;
+
+            if (cols.size() == 1)
+            {
+                detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+                {
+                    if (((field.flags & (UNIQUE | PRIMARY_KEY | AUTOINCREMENT)) != 0) && cols.front() == field.name)
+                    {
+                        valid = true;
+                    }
+                });
+            }
+            for (const auto &uniqueSet : detail::SchemaGenerator<T, dialect_type>::UniqueColumns())
+            {
+                if (ColumnsSignature(uniqueSet) == requested)
+                {
+                    valid = true;
+                    break;
+                }
+            }
+            if (!valid)
+            {
+                throw std::invalid_argument("Conflict target must match a declared UNIQUE constraint or primary key");
+            }
+            return cols;
+        }
+
+        // ---------------------------------------------------------------------
+        // Static Cached SQL Builders (zero per-call SQL assembly on hot paths)
+        // ---------------------------------------------------------------------
+
+        static void AppendPrimaryKeyWhere(SqlBuilder<dialect_type> &b, const char *errMsg)
+        {
+            bool first = true;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    b.Raw(first ? " WHERE " : " AND ");
+                    first = false;
+                    b.Ident(field.name).Raw(" = ").Param();
+                }
+            });
+            if (first)
+            {
+                throw std::invalid_argument(errMsg);
+            }
+        }
+
+        static std::string BuildInsertSql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("INSERT INTO ").QualifiedTable(TableTraits<T>::name, isTemp).Raw(" (");
+
+            size_t count = 0;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if (count++ != 0)
+                {
+                    b.Raw(", ");
+                }
+                b.Ident(field.name);
+            });
+
+            b.Raw(") VALUES (");
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (i != 0)
+                {
+                    b.Raw(", ");
+                }
+                b.Param();
+            }
+            b.Raw(");");
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildInsertAutoIncSql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("INSERT INTO ").QualifiedTable(TableTraits<T>::name, isTemp).Raw(" (");
+
+            size_t count = 0;
+            const char *autoIncCol = nullptr;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & AUTOINCREMENT) != 0)
+                {
+                    autoIncCol = field.name;
+                    return;
+                }
+                if (count++ != 0)
+                {
+                    b.Raw(", ");
+                }
+                b.Ident(field.name);
+            });
+
+            b.Raw(") VALUES (");
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (i != 0)
+                {
+                    b.Raw(", ");
+                }
+                b.Param();
+            }
+            b.Raw(')');
+            if constexpr (dialect_type::kSupportsReturning)
+            {
+                if (autoIncCol)
+                {
+                    b.Raw(" RETURNING ").Ident(autoIncCol);
+                }
+            }
+            b.Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildUpdateSql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("UPDATE ").QualifiedTable(TableTraits<T>::name, isTemp).Raw(" SET ");
+
+            bool first = true;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) == 0)
+                {
+                    if (!first)
+                    {
+                        b.Raw(", ");
+                    }
+                    first = false;
+                    b.Ident(field.name).Raw(" = ").Param();
+                }
+            });
+            if (first)
+            {
+                return {};
+            }
+            AppendPrimaryKeyWhere(b, "Update requires a primary key");
+            b.Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildRemoveSql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("DELETE FROM ").QualifiedTable(TableTraits<T>::name, isTemp);
+            AppendPrimaryKeyWhere(b, "Remove requires a primary key");
+            b.Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildFindByKeySql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("SELECT ");
+            bool first = true;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if (!first)
+                {
+                    b.Raw(", ");
+                }
+                first = false;
+                b.Ident(field.name);
+            });
+            b.Raw(" FROM ").QualifiedTable(TableTraits<T>::name, isTemp);
+            AppendPrimaryKeyWhere(b, "FindByKey requires a primary key");
+            b.Pagination(size_t{1}, std::nullopt).Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildSelectSimpleSql(bool isTemp, bool firstOnly)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("SELECT ");
+            bool first = true;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if (!first)
+                {
+                    b.Raw(", ");
+                }
+                first = false;
+                b.Ident(field.name);
+            });
+            b.Raw(" FROM ").QualifiedTable(TableTraits<T>::name, isTemp);
+            if (firstOnly)
+            {
+                b.Pagination(size_t{1}, std::nullopt);
+            }
+            b.Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildCountAllSql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("SELECT COUNT(*) FROM ").QualifiedTable(TableTraits<T>::name, isTemp).Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildClearSql(bool isTemp)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("DELETE FROM ").QualifiedTable(TableTraits<T>::name, isTemp).Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static std::string BuildUpsertSql(bool isTemp, const std::vector<std::string> &conflictColumns)
+        {
+            SqlBuilder<dialect_type> b;
+            b.Raw("INSERT INTO ").QualifiedTable(TableTraits<T>::name, isTemp).Raw(" (");
+
+            size_t count = 0;
+            std::vector<std::string> updateCols;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if (count++ != 0)
+                {
+                    b.Raw(", ");
+                }
+                b.Ident(field.name);
+
+                const bool isConflict =
+                    std::find(conflictColumns.begin(), conflictColumns.end(), field.name) != conflictColumns.end();
+                if (!isConflict && (field.flags & (PRIMARY_KEY | AUTOINCREMENT)) == 0)
+                {
+                    updateCols.emplace_back(field.name);
+                }
+            });
+
+            b.Raw(") VALUES (");
+            for (size_t i = 0; i < count; ++i)
+            {
+                if (i != 0)
+                {
+                    b.Raw(", ");
+                }
+                b.Param();
+            }
+            b.Raw(')').UpsertConflict(conflictColumns, updateCols).Raw(';');
+            return std::move(b).Finish();
+        }
+
+        static const std::string &GetInsertSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildInsertSql(false);
+            static const std::string tempSql = BuildInsertSql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetInsertAutoIncSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildInsertAutoIncSql(false);
+            static const std::string tempSql = BuildInsertAutoIncSql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetUpdateSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildUpdateSql(false);
+            static const std::string tempSql = BuildUpdateSql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetRemoveSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildRemoveSql(false);
+            static const std::string tempSql = BuildRemoveSql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetFindByKeySql(bool isTemp)
+        {
+            static const std::string mainSql = BuildFindByKeySql(false);
+            static const std::string tempSql = BuildFindByKeySql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetSelectAllSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildSelectSimpleSql(false, false);
+            static const std::string tempSql = BuildSelectSimpleSql(true, false);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetSelectFirstSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildSelectSimpleSql(false, true);
+            static const std::string tempSql = BuildSelectSimpleSql(true, true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetCountAllSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildCountAllSql(false);
+            static const std::string tempSql = BuildCountAllSql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        static const std::string &GetClearSql(bool isTemp)
+        {
+            static const std::string mainSql = BuildClearSql(false);
+            static const std::string tempSql = BuildClearSql(true);
+            return isTemp ? tempSql : mainSql;
+        }
+
+        Database<Driver> &db_;
+        bool isTemp_ = false;
+    };
+
+    template <DatabaseDriverConcept Driver>
+    template <MappedTable T>
+    inline tessera::Table<T, Driver> Database<Driver>::Table()
+    {
+        return tessera::Table<T, Driver>(*this, false);
+    }
+
+    template <DatabaseDriverConcept Driver>
+    template <MappedTable T>
+    inline tessera::Table<T, Driver> Database<Driver>::TempTable()
+    {
+        static_assert(Driver::kSupportsTempTables, "Selected database driver does not support temporary tables");
+        return tessera::Table<T, Driver>(*this, true);
+    }
+} // namespace tessera

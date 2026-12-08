@@ -1,0 +1,391 @@
+// SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Tessera-Commercial
+#pragma once
+
+/// @file schema_generator.hpp
+/// @brief Dialect-aware DDL generation and driver-agnostic schema validation.
+
+#include "../core/error.hpp"
+#include "../core/metadata.hpp"
+#include "../dialect/dialect_concepts.hpp"
+#include "../driver/driver_concepts.hpp"
+
+#include <algorithm>
+#include <cctype>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <tuple>
+#include <type_traits>
+#include <vector>
+
+namespace tessera::detail
+{
+    [[nodiscard]] inline bool CaseInsensitiveEqual(std::string_view a, std::string_view b) noexcept
+    {
+        if (a.size() != b.size())
+        {
+            return false;
+        }
+        for (size_t i = 0; i < a.size(); ++i)
+        {
+            if (std::toupper(static_cast<unsigned char>(a[i])) !=
+                std::toupper(static_cast<unsigned char>(b[i])))
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /// @brief Generates CREATE TABLE and CREATE INDEX DDL statements for a mapped table and SqlDialect.
+    template <MappedTable T, SqlDialect Dialect>
+    class SchemaGenerator
+    {
+    public:
+        static std::string CreateTableDdl(bool isTemp = false)
+        {
+            using Traits = TableTraits<T>;
+            ValidateSqlIdentifier(Traits::name, Dialect::kQuoteChar, "table");
+
+            size_t primaryKeyCount = 0;
+            bool hasAutoincrement = false;
+
+            ForEach(Traits::fields, [&](const auto &field)
+            {
+                using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                ValidateSqlIdentifier(field.name, Dialect::kQuoteChar, "column");
+
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    ++primaryKeyCount;
+                }
+                if ((field.flags & AUTOINCREMENT) != 0)
+                {
+                    hasAutoincrement = true;
+                    if constexpr (!std::is_integral_v<FieldType> || !std::is_signed_v<FieldType> ||
+                                  std::is_same_v<FieldType, bool>)
+                    {
+                        throw std::invalid_argument("AUTOINCREMENT requires a signed integral field");
+                    }
+                }
+                if ((field.flags & PRIMARY_KEY) != 0 && is_optional_v<FieldType>)
+                {
+                    throw std::invalid_argument("PRIMARY_KEY cannot be used with std::optional");
+                }
+                if ((field.flags & NOT_NULL) != 0 && is_optional_v<FieldType>)
+                {
+                    throw std::invalid_argument("NOT_NULL cannot be used with std::optional");
+                }
+            });
+
+            if (primaryKeyCount > 1 && hasAutoincrement)
+            {
+                throw std::invalid_argument("AUTOINCREMENT cannot be used with a composite primary key");
+            }
+
+            std::string sql;
+            sql.reserve(256);
+            Dialect::AppendCreateTablePrefix(sql, Traits::name, isTemp);
+            sql.append(" (");
+
+            bool first = true;
+            ForEach(Traits::fields, [&](const auto &field)
+            {
+                using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                if (!first)
+                {
+                    sql.append(", ");
+                }
+                first = false;
+
+                Dialect::AppendQuotedIdentifier(sql, field.name);
+                sql.push_back(' ');
+                sql.append(Dialect::TypeName(FieldSqlType(field)));
+
+                if ((field.flags & AUTOINCREMENT) != 0)
+                {
+                    sql.push_back(' ');
+                    sql.append(Dialect::AutoIncrementClause());
+                }
+                else if (primaryKeyCount == 1 && (field.flags & PRIMARY_KEY) != 0)
+                {
+                    sql.append(" PRIMARY KEY");
+                }
+
+                if ((field.flags & NOT_NULL) != 0 && !is_optional_v<FieldType>)
+                {
+                    sql.append(" NOT NULL");
+                }
+                if ((field.flags & UNIQUE) != 0)
+                {
+                    sql.append(" UNIQUE");
+                }
+            });
+
+            if (primaryKeyCount > 1)
+            {
+                sql.append(", PRIMARY KEY (");
+                AppendFlaggedColumns(sql, PRIMARY_KEY | AUTOINCREMENT);
+                sql.push_back(')');
+            }
+
+            if constexpr (has_table_constraints_v<T>)
+            {
+                ForEach(TableConstraints<T>::constraints, [&](const auto &constraint)
+                {
+                    using C = std::decay_t<decltype(constraint)>;
+                    if constexpr (IsUniqueConstraint<C>::value)
+                    {
+                        sql.append(", UNIQUE (");
+                        AppendMembers(sql, constraint.members);
+                        sql.push_back(')');
+                    }
+                    else if constexpr (IsForeignKeyConstraint<C>::value)
+                    {
+                        using RefClass = member_class_t<decltype(constraint.ref_member)>;
+                        static_assert(is_table_v<RefClass>, "Foreign key target must be registered with TESSERA_TABLE");
+                        sql.append(", FOREIGN KEY (");
+                        Dialect::AppendQuotedIdentifier(sql, ColumnName<T>(constraint.member));
+                        sql.append(") REFERENCES ");
+                        Dialect::AppendQuotedIdentifier(sql, TableTraits<RefClass>::name);
+                        sql.append(" (");
+                        Dialect::AppendQuotedIdentifier(sql, ColumnName<RefClass>(constraint.ref_member));
+                        sql.push_back(')');
+                        if (constraint.on_delete != ReferentialAction::NoAction)
+                        {
+                            sql.append(" ON DELETE ");
+                            sql.append(Dialect::ReferentialActionSql(constraint.on_delete));
+                        }
+                        if (constraint.on_update != ReferentialAction::NoAction)
+                        {
+                            sql.append(" ON UPDATE ");
+                            sql.append(Dialect::ReferentialActionSql(constraint.on_update));
+                        }
+                    }
+                });
+            }
+
+            sql.append(");");
+            return sql;
+        }
+
+        static std::vector<std::string> CreateIndexesDdl(bool isTemp = false)
+        {
+            using Traits = TableTraits<T>;
+            std::vector<std::string> indexes;
+
+            ForEach(Traits::fields, [&](const auto &field)
+            {
+                if ((field.flags & INDEXED) != 0)
+                {
+                    std::string idxSql;
+                    const std::string idxName = std::string("idx_") + Traits::name + "_" + field.name;
+                    Dialect::AppendCreateIndex(idxSql, idxName, Traits::name, {field.name}, false, isTemp);
+                    indexes.push_back(std::move(idxSql));
+                }
+            });
+
+            if constexpr (has_table_constraints_v<T>)
+            {
+                ForEach(TableConstraints<T>::constraints, [&](const auto &constraint)
+                {
+                    using C = std::decay_t<decltype(constraint)>;
+                    if constexpr (IsIndexConstraint<C>::value)
+                    {
+                        ValidateSqlIdentifier(constraint.name, Dialect::kQuoteChar, "index");
+                        std::vector<std::string> cols;
+                        std::apply(
+                            [&](auto... member)
+                            {
+                                (cols.emplace_back(ColumnName<T>(member)), ...);
+                            },
+                            constraint.members);
+                        if (cols.empty())
+                        {
+                            throw std::invalid_argument("Index constraint requires at least one column");
+                        }
+                        std::string idxSql;
+                        Dialect::AppendCreateIndex(idxSql, constraint.name, Traits::name, cols,
+                                                   IsIndexConstraint<C>::unique, isTemp);
+                        indexes.push_back(std::move(idxSql));
+                    }
+                });
+            }
+
+            return indexes;
+        }
+
+        static std::vector<std::vector<std::string>> UniqueColumns()
+        {
+            std::vector<std::vector<std::string>> result;
+            ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & UNIQUE) != 0)
+                {
+                    result.push_back({field.name});
+                }
+            });
+            if constexpr (has_table_constraints_v<T>)
+            {
+                ForEach(TableConstraints<T>::constraints, [&](const auto &constraint)
+                {
+                    using C = std::decay_t<decltype(constraint)>;
+                    if constexpr (IsUniqueConstraint<C>::value ||
+                                  (IsIndexConstraint<C>::value && IsIndexConstraint<C>::unique))
+                    {
+                        std::vector<std::string> cols;
+                        std::apply(
+                            [&](auto... member)
+                            {
+                                (cols.emplace_back(ColumnName<T>(member)), ...);
+                            },
+                            constraint.members);
+                        result.push_back(std::move(cols));
+                    }
+                });
+            }
+            return result;
+        }
+
+    private:
+        template <typename OwnerTable, typename Member>
+        static const char *ColumnName(Member member)
+        {
+            const char *found = nullptr;
+            VisitField<OwnerTable>(member, [&](const auto &field) { found = field.name; });
+            return found;
+        }
+
+        template <typename Tuple>
+        static void AppendMembers(std::string &sql, const Tuple &members)
+        {
+            bool first = true;
+            std::apply(
+                [&](auto... member)
+                {
+                    auto appendOne = [&](auto m)
+                    {
+                        if (!first)
+                        {
+                            sql.append(", ");
+                        }
+                        first = false;
+                        Dialect::AppendQuotedIdentifier(sql, ColumnName<T>(m));
+                    };
+                    (appendOne(member), ...);
+                },
+                members);
+            if (first)
+            {
+                throw std::invalid_argument("Table constraint requires at least one column");
+            }
+        }
+
+        static void AppendFlaggedColumns(std::string &sql, FieldFlags mask)
+        {
+            bool first = true;
+            ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if ((field.flags & static_cast<uint32_t>(mask)) != 0)
+                {
+                    if (!first)
+                    {
+                        sql.append(", ");
+                    }
+                    first = false;
+                    Dialect::AppendQuotedIdentifier(sql, field.name);
+                }
+            });
+        }
+    };
+
+    /// @brief Engine-neutral schema verifier comparing ORM metadata against Driver::InspectTableColumns.
+    template <MappedTable T, DatabaseDriverConcept Driver>
+    class SchemaValidator
+    {
+    public:
+        using Dialect = typename Driver::dialect_type;
+
+        static void VerifyTable(const Driver &driver, bool isTemp, bool strictConstraints)
+        {
+            if constexpr (!Driver::kSupportsSchemaInspection)
+            {
+                (void)driver;
+                (void)isTemp;
+                (void)strictConstraints;
+                return;
+            }
+            else
+            {
+                const auto actual = driver.InspectTableColumns(TableTraits<T>::name, isTemp);
+                std::vector<std::tuple<std::string, std::string, uint32_t>> expected;
+                ForEach(TableTraits<T>::fields, [&](const auto &field)
+                {
+                    expected.emplace_back(field.name, std::string(Dialect::TypeName(FieldSqlType(field))), field.flags);
+                });
+
+                if (actual.size() != expected.size())
+                {
+                    throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
+                                        "Existing table '" + std::string(TableTraits<T>::name) +
+                                            "' column count does not match ORM mapping");
+                }
+
+                int expectedPkOrder = 0;
+                for (size_t i = 0; i < expected.size(); ++i)
+                {
+                    const auto &[expName, expType, flags] = expected[i];
+                    const auto &col = actual[i];
+                    if (col.name != expName || !CaseInsensitiveEqual(col.declaredType, expType))
+                    {
+                        throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
+                                            "Existing table '" + std::string(TableTraits<T>::name) +
+                                                "' column '" + col.name + "' does not match mapped column '" +
+                                                expName + "' (" + expType + ")");
+                    }
+                    if (strictConstraints)
+                    {
+                        const int pkPos = ((flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0) ? ++expectedPkOrder : 0;
+                        const bool expNotNull = (flags & NOT_NULL) != 0;
+                        const bool expAutoInc = (flags & AUTOINCREMENT) != 0;
+                        const bool badCollation =
+                            (pkPos != 0) && !col.collation.empty() && !CaseInsensitiveEqual(col.collation, "BINARY");
+                        if (col.notNull != expNotNull || col.primaryKeyOrder != pkPos ||
+                            col.autoIncrement != expAutoInc || badCollation)
+                        {
+                            throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
+                                                "Existing column constraints on '" + std::string(TableTraits<T>::name) +
+                                                    "." + col.name + "' do not match ORM mapping");
+                        }
+                    }
+                }
+            }
+        }
+
+        static void VerifyUniqueConstraints(const Driver &driver, bool strictConstraints)
+        {
+            if constexpr (!Driver::kSupportsSchemaInspection)
+            {
+                (void)driver;
+                (void)strictConstraints;
+                return;
+            }
+            else
+            {
+                if (!strictConstraints)
+                {
+                    return;
+                }
+                for (const auto &cols : SchemaGenerator<T, Dialect>::UniqueColumns())
+                {
+                    if (!driver.HasUniqueConstraintOn(TableTraits<T>::name, cols, true))
+                    {
+                        throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
+                                            "Existing table '" + std::string(TableTraits<T>::name) +
+                                                "' is missing a mapped UNIQUE constraint");
+                    }
+                }
+            }
+        }
+    };
+} // namespace tessera::detail

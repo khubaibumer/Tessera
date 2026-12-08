@@ -78,6 +78,7 @@ namespace tessera
 
             { D::kRequiresConnectionLock } -> std::convertible_to<bool>;
             { D::kSupportsTempTables } -> std::convertible_to<bool>;
+            { D::kSupportsSchemaInspection } -> std::convertible_to<bool>;
 
             { driver.Open(uri, std::declval<const typename D::options_type &>()) } -> std::same_as<void>;
             { driver.OpenReadOnly(uri, std::declval<const typename D::read_only_options_type &>()) } -> std::same_as<void>;

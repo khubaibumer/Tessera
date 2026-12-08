@@ -34,6 +34,7 @@ namespace tessera
         { D::kQuoteChar } -> std::convertible_to<char>;
         { D::kIndexedPlaceholders } -> std::convertible_to<bool>;
         { D::kSupportsReturning } -> std::convertible_to<bool>;
+        { D::kAutoIncUsesNullBind } -> std::convertible_to<bool>;
         { D::kDefaultSchema } -> std::convertible_to<std::string_view>;
         { D::kTempSchema } -> std::convertible_to<std::string_view>;
 
