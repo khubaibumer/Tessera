@@ -6,11 +6,15 @@
 
 #include "../core/metadata.hpp"
 #include "../dialect/sql_builder.hpp"
+#include "../query/expression.hpp"
+#include "../query/join_builder.hpp"
+#include "../query/query_builder.hpp"
 #include "../schema/schema_generator.hpp"
 #include "database.hpp"
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -326,6 +330,249 @@ namespace tessera
                 throw DatabaseError(ErrorCategory::Unknown, 0, 0, "Expected scalar count result", sql);
             }
             return stmt.Reader().GetInt64(0);
+        }
+
+        // ---------------------------------------------------------------------
+        // Fluent Query, Aggregate, Projection, Join & WhereInTemp Surface
+        // ---------------------------------------------------------------------
+
+        template <typename Expr>
+        [[nodiscard]] auto Where(Expr expr)
+        {
+            return detail::QueryBuilder<T, Expr, Driver>(db_, std::move(expr), isTemp_);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] constexpr auto Column(MemberType Class::*member) const noexcept
+        {
+            static_assert(std::is_same_v<Class, T> || std::is_base_of_v<Class, T>,
+                          "Column member must belong to the table type or one of its bases");
+            return ColumnExpr<T, MemberType>(static_cast<MemberType T::*>(member));
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] constexpr auto Col(MemberType Class::*member) const noexcept
+        {
+            return Column(member);
+        }
+
+        template <typename Class, typename MemberType, typename Value>
+        [[nodiscard]] auto Set(MemberType Class::*member, Value &&value) const
+        {
+            return tessera::Set(Column(member), std::forward<Value>(value));
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] auto OrderBy(MemberType Class::*member, SortOrder direction = SortOrder::Ascending)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).OrderBy(member, direction);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] auto OrderBy(MemberType Class::*member, bool descending)
+        {
+            return OrderBy(member, descending ? SortOrder::Descending : SortOrder::Ascending);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] auto GroupBy(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).GroupBy(member);
+        }
+
+        [[nodiscard]] auto Limit(size_t limit)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Limit(limit);
+        }
+
+        [[nodiscard]] auto Offset(size_t offset)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Offset(offset);
+        }
+
+        template <typename... Selected>
+        [[nodiscard]] auto Select(Selected... selected)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Select(selected...);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] std::optional<int64_t> Count(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Count(member);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] std::optional<int64_t> CountDistinct(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).CountDistinct(member);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] auto Sum(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Sum(member);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] std::optional<double> Avg(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Avg(member);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] auto Min(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Min(member);
+        }
+
+        template <typename Class, typename MemberType>
+        [[nodiscard]] auto Max(MemberType Class::*member)
+        {
+            return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Max(member);
+        }
+
+        template <MappedTable T2, typename M1, typename M2>
+        [[nodiscard]] auto InnerJoin(M1 T::*m1, M2 T2::*m2)
+        {
+            return db_.template Join<T, T2>(m1, m2);
+        }
+
+        template <MappedTable T2, typename M1, typename M2>
+        [[nodiscard]] auto LeftJoin(M1 T::*m1, M2 T2::*m2)
+        {
+            return db_.template LeftJoin<T, T2>(m1, m2);
+        }
+
+        /// @brief Filters rows against a large set of keys via a connection-local temp table + INNER JOIN,
+        ///        avoiding SQL parameter-count limits (e.g. SQLITE_MAX_VARIABLE_NUMBER).
+        template <typename Class, typename MemberType, typename Value>
+        [[nodiscard]] std::vector<T> WhereInTemp(const ColumnExpr<Class, MemberType> &column,
+                                                 const std::vector<Value> &values)
+        {
+            static_assert(Driver::kSupportsTempTables, "Selected driver does not support temporary tables");
+            static_assert(detail::expression_ownership_v<ColumnExpr<Class, MemberType>, T>,
+                          "WhereInTemp column must belong to the queried table");
+
+            if (values.empty())
+            {
+                return {};
+            }
+
+            static std::atomic<uint64_t> tempCounter{0};
+            const std::string tempName = "_tessera_in_" + std::to_string(++tempCounter);
+
+            std::string_view colSqlType;
+            detail::VisitField<T>(column.member_ptr, [&](const auto &field)
+            {
+                if constexpr (detail::has_field_codec_v<std::decay_t<decltype(field)>>)
+                {
+                    colSqlType = dialect_type::TypeName(detail::FieldSqlType(field));
+                }
+                else if constexpr (detail::BindableType<Value>)
+                {
+                    colSqlType = dialect_type::TypeName(detail::TypeBinding<std::decay_t<Value>>::sql_type);
+                }
+                else
+                {
+                    throw std::invalid_argument("WhereInTemp value type does not have a valid TypeBinding");
+                }
+            });
+
+            auto cleanupTemp = [&]() noexcept
+            {
+                try
+                {
+                    db_.ExecRaw(dialect_type::DropTableSql(tempName, true));
+                }
+                catch (...)
+                {
+                }
+            };
+
+            try
+            {
+                auto tx = db_.ThisTransaction();
+
+                std::string createSql;
+                dialect_type::AppendCreateTablePrefix(createSql, tempName, true);
+                createSql += " (";
+                dialect_type::AppendQuotedIdentifier(createSql, "val");
+                createSql += ' ';
+                createSql += colSqlType;
+                createSql += " PRIMARY KEY);";
+                db_.ExecRaw(createSql);
+
+                SqlBuilder<dialect_type> ins;
+                ins.Raw("INSERT INTO ")
+                    .QualifiedTable(tempName, true)
+                    .Raw(" (")
+                    .Ident("val")
+                    .Raw(") VALUES (")
+                    .Param()
+                    .Raw(')')
+                    .UpsertConflict({"val"}, {})
+                    .Raw(';');
+
+                auto insertStmt = db_.AcquireStatement(ins.View());
+                for (const auto &v : values)
+                {
+                    detail::BindMember<T>(column.member_ptr, insertStmt.Binder(), 1, v);
+                    (void)insertStmt.Step();
+                    insertStmt.Reset();
+                }
+                tx.Commit();
+            }
+            catch (...)
+            {
+                cleanupTemp();
+                throw;
+            }
+
+            SqlBuilder<dialect_type> joinB;
+            joinB.Raw("SELECT ");
+            bool first = true;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            {
+                if (!first)
+                {
+                    joinB.Raw(", ");
+                }
+                first = false;
+                joinB.Ident(TableTraits<T>::name, "table").Raw('.').Ident(field.name);
+            });
+            joinB.Raw(" FROM ")
+                .QualifiedTable(TableTraits<T>::name, isTemp_)
+                .Raw(" INNER JOIN ")
+                .QualifiedTable(tempName, true)
+                .Raw(" ON ")
+                .Ident(TableTraits<T>::name, "table")
+                .Raw('.')
+                .Ident(detail::RebindColumn<T>(column).ColumnName())
+                .Raw(" = ")
+                .Ident(tempName, "table")
+                .Raw('.')
+                .Ident("val")
+                .Raw(';');
+
+            std::vector<T> results;
+            try
+            {
+                auto readLock = db_.LockRead();
+                auto stmt = db_.AcquireStatement(joinB.View());
+                while (stmt.Step() == StepResult::Row)
+                {
+                    results.push_back(ExtractRow(stmt.Reader()));
+                }
+            }
+            catch (...)
+            {
+                cleanupTemp();
+                throw;
+            }
+
+            cleanupTemp();
+            return results;
         }
 
     private:

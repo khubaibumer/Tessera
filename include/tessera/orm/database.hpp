@@ -338,7 +338,7 @@ namespace tessera
         }
 
         // ---------------------------------------------------------------------
-        // Table Handle Accessors (defined in table.hpp)
+        // Table, Join & UnionAll Accessors (defined in table.hpp / join_builder.hpp / union_all_builder.hpp)
         // ---------------------------------------------------------------------
 
         template <MappedTable T>
@@ -346,6 +346,15 @@ namespace tessera
 
         template <MappedTable T>
         tessera::Table<T, Driver> TempTable();
+
+        template <MappedTable T1, MappedTable T2, typename M1, typename M2>
+        [[nodiscard]] auto Join(M1 T1::*m1, M2 T2::*m2);
+
+        template <MappedTable T1, MappedTable T2, typename M1, typename M2>
+        [[nodiscard]] auto LeftJoin(M1 T1::*m1, M2 T2::*m2);
+
+        template <typename... Projections>
+        [[nodiscard]] auto UnionAll(Projections... projections);
 
     protected:
         /// @brief Private read-only constructor used exclusively by ReadOnlyDatabase<Driver>.

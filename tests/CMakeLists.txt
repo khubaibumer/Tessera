@@ -15,6 +15,7 @@ function(tessera_add_compile_fail_test name source define_name)
         COMMAND ${CMAKE_CXX_COMPILER}
             -std=c++20
             -fsyntax-only
+            -DTESSERA_HAS_SQLITE=1
             -I${CMAKE_SOURCE_DIR}/include
             -D${define_name}
             ${CMAKE_CURRENT_SOURCE_DIR}/${source}
@@ -25,9 +26,12 @@ endfunction()
 tessera_add_test(tessera_phase1_core_test test_phase1_core.cpp unit)
 tessera_add_test(tessera_phase2_driver_dialect_test test_phase2_driver_dialect.cpp unit)
 tessera_add_test(tessera_phase3_database_crud_test test_phase3_database_crud.cpp integration)
+tessera_add_test(tessera_phase4_queries_test test_phase4_queries.cpp integration)
 
 tessera_add_compile_fail_test(compile_fail_duplicate_codec compile_fail/invalid_codec_cases.cpp CASE_DUPLICATE_CODEC)
 tessera_add_compile_fail_test(compile_fail_optional_storage compile_fail/invalid_codec_cases.cpp CASE_OPTIONAL_STORAGE)
 tessera_add_compile_fail_test(compile_fail_string_view_storage compile_fail/invalid_codec_cases.cpp CASE_STRING_VIEW_STORAGE)
 tessera_add_compile_fail_test(compile_fail_bad_decoder_return compile_fail/invalid_codec_cases.cpp CASE_BAD_DECODER_RETURN)
 tessera_add_compile_fail_test(compile_fail_non_enum_text_codec compile_fail/invalid_codec_cases.cpp CASE_NON_ENUM_TEXT_CODEC)
+tessera_add_compile_fail_test(compile_fail_cross_table_where compile_fail/invalid_query_ownership.cpp CASE_CROSS_TABLE_WHERE)
+tessera_add_compile_fail_test(compile_fail_cross_table_join_where compile_fail/invalid_query_ownership.cpp CASE_CROSS_TABLE_JOIN_WHERE)
