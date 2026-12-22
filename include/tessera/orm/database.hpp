@@ -11,13 +11,19 @@
 #include "../driver/driver_concepts.hpp"
 #include "../driver/statement_pool.hpp"
 #include "../schema/schema_generator.hpp"
+#include "../schema/shared_sequence.hpp"
 
 #if defined(TESSERA_HAS_SQLITE)
 #    include "../driver/sqlite_driver.hpp"
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <condition_variable>
 #include <cstdint>
+#include <deque>
+#include <exception>
+#include <functional>
 #include <iostream>
 #include <iterator>
 #include <mutex>
@@ -139,6 +145,7 @@ namespace tessera
         using dialect_type = typename Driver::dialect_type;
         using options_type = typename Driver::options_type;
         using read_only_options_type = typename Driver::read_only_options_type;
+        using WriteTask = std::function<void(Database<Driver> &)>;
 
         /// @brief Opens a writable database connection using the configured Driver policy.
         explicit Database(std::string uri, options_type options = {})
@@ -147,6 +154,7 @@ namespace tessera
             , statementPool_(driver_, options.statementPoolMaxEntries, options.statementPoolMaxIdlePerSql)
         {
             driver_.Open(uri_, options);
+            StartAsyncWorker();
         }
 
         ~Database() { Close(); }
@@ -156,9 +164,10 @@ namespace tessera
         Database(Database &&) = delete;
         Database &operator=(Database &&) = delete;
 
-        /// @brief Shuts down the statement pool and closes the underlying driver connection.
+        /// @brief Stops background async writes, shuts down the statement pool, and closes the driver.
         void Close() noexcept
         {
+            StopAsyncWorker();
             std::unique_lock<detail::WriterPreferringSharedMutex> lock(rwMutex_);
             statementPool_.Shutdown();
             driver_.Close();
@@ -285,6 +294,11 @@ namespace tessera
         template <MappedTable T>
         void Initialize()
         {
+            std::string seqColumn;
+            if constexpr (has_shared_sequence_v<T>)
+            {
+                seqColumn = detail::ValidateSharedSequence<T>();
+            }
             auto lock = LockWrite();
             const std::string ddl = detail::SchemaGenerator<T, dialect_type>::CreateTableDdl(false);
             driver_.ExecuteRaw(ddl);
@@ -294,6 +308,15 @@ namespace tessera
                 driver_.ExecuteRaw(idxDdl);
             }
             detail::SchemaValidator<T, Driver>::VerifyUniqueConstraints(driver_, coreOptions_.strictConstraintValidation);
+
+            if constexpr (has_shared_sequence_v<T>)
+            {
+                driver_.ExecuteRaw(detail::SharedSequenceTableDdl<dialect_type>());
+                const std::string seedSql = detail::SharedSequenceSeedSql<T, dialect_type>(seqColumn);
+                auto stmt = AcquireStatement(seedSql);
+                stmt.Binder().BindText(1, SharedSequenceTraits<T>::name);
+                (void)stmt.Step();
+            }
         }
 
         template <MappedTable T>
@@ -335,6 +358,78 @@ namespace tessera
         [[nodiscard]] bool TableExists() const
         {
             return TableExists(TableTraits<T>::name);
+        }
+
+        // ---------------------------------------------------------------------
+        // Bounded MPSC Asynchronous Write Queue
+        // ---------------------------------------------------------------------
+
+        void EnqueueTask(WriteTask task)
+        {
+            if (driver_.IsReadOnly())
+            {
+                throw std::logic_error("Cannot enqueue asynchronous writes on a read-only database");
+            }
+            {
+                std::lock_guard<std::mutex> lock(asyncMutex_);
+                if (!asyncRunning_.load())
+                {
+                    throw std::logic_error("Cannot enqueue asynchronous writes after database shutdown");
+                }
+                if (asyncError_)
+                {
+                    std::rethrow_exception(asyncError_);
+                }
+                if (asyncQueue_.size() >= coreOptions_.maxAsyncQueueSize)
+                {
+                    throw std::runtime_error("Asynchronous write queue capacity exceeded");
+                }
+                asyncQueue_.push_back(AsyncItem{++asyncEnqueueVersion_, std::move(task)});
+            }
+            asyncCvNotEmpty_.notify_one();
+        }
+
+        template <MappedTable T>
+        void InsertAsync(T item, bool isTemp = false);
+
+        template <MappedTable T>
+        void InsertAsync(std::vector<T> items, bool isTemp = false);
+
+        void FlushAsync()
+        {
+            std::unique_lock<std::mutex> lock(asyncMutex_);
+            const uint64_t targetVersion = asyncEnqueueVersion_;
+            if (asyncError_)
+            {
+                std::rethrow_exception(asyncError_);
+            }
+            if (asyncFlushedVersion_ >= targetVersion)
+            {
+                return;
+            }
+            if (!asyncRunning_.load())
+            {
+                throw std::logic_error("Cannot flush a stopped asynchronous writer");
+            }
+            asyncCvNotEmpty_.notify_one();
+            asyncCvFlushed_.wait(lock, [this, targetVersion]()
+            {
+                return asyncFlushedVersion_ >= targetVersion || asyncError_ || !asyncRunning_.load();
+            });
+            if (asyncError_)
+            {
+                std::rethrow_exception(asyncError_);
+            }
+            if (asyncFlushedVersion_ < targetVersion)
+            {
+                throw std::runtime_error("Asynchronous writer stopped before flush completed");
+            }
+        }
+
+        [[nodiscard]] size_t PendingAsyncCount() const
+        {
+            std::lock_guard<std::mutex> lock(asyncMutex_);
+            return asyncQueue_.size();
         }
 
         // ---------------------------------------------------------------------
@@ -470,6 +565,146 @@ namespace tessera
             }
         }
 
+        struct AsyncItem
+        {
+            uint64_t sequence;
+            WriteTask task;
+        };
+
+        void StartAsyncWorker()
+        {
+            asyncRunning_.store(true);
+            asyncError_ = nullptr;
+            asyncWorker_ = std::thread(&Database::AsyncWorkerLoop, this);
+        }
+
+        void StopAsyncWorker() noexcept
+        {
+            const bool wasRunning = asyncRunning_.exchange(false);
+            if (!wasRunning && !asyncWorker_.joinable())
+            {
+                return;
+            }
+            asyncCvNotEmpty_.notify_all();
+            asyncCvFlushed_.notify_all();
+            if (asyncWorker_.joinable())
+            {
+                asyncWorker_.join();
+            }
+        }
+
+        void AsyncWorkerLoop()
+        {
+            try
+            {
+                std::vector<AsyncItem> batch;
+                batch.reserve(std::max<size_t>(1, coreOptions_.asyncBatchSize));
+
+                while (true)
+                {
+                    try
+                    {
+                        std::unique_lock<std::mutex> lock(asyncMutex_);
+                        asyncCvNotEmpty_.wait_for(lock, coreOptions_.asyncFlushInterval, [this]()
+                        {
+                            return !asyncQueue_.empty() || !asyncRunning_.load();
+                        });
+
+                        if (asyncQueue_.empty())
+                        {
+                            if (!asyncRunning_.load())
+                            {
+                                break;
+                            }
+                            continue;
+                        }
+
+                        const size_t count =
+                            std::min(asyncQueue_.size(), std::max<size_t>(1, coreOptions_.asyncBatchSize));
+                        batch.clear();
+                        for (size_t i = 0; i < count; ++i)
+                        {
+                            batch.push_back(std::move(asyncQueue_.front()));
+                            asyncQueue_.pop_front();
+                        }
+                        lock.unlock();
+
+                        ProcessAsyncBatch(batch);
+
+                        const uint64_t completed = batch.back().sequence;
+                        lock.lock();
+                        asyncFlushedVersion_ = std::max(asyncFlushedVersion_, completed);
+                        lock.unlock();
+                        asyncCvFlushed_.notify_all();
+                    }
+                    catch (const CodecError &)
+                    {
+                        // Codec/application errors are never suppressed.
+                        throw;
+                    }
+                    catch (const DatabaseError &err)
+                    {
+                        if (!coreOptions_.asyncSuppressDriverErrors)
+                        {
+                            throw;
+                        }
+                        Log("Asynchronous batch database error (suppressed): " + err.Message());
+                        const uint64_t completed = batch.back().sequence;
+                        {
+                            std::lock_guard<std::mutex> lock(asyncMutex_);
+                            asyncFlushedVersion_ = std::max(asyncFlushedVersion_, completed);
+                        }
+                        asyncCvFlushed_.notify_all();
+                    }
+                }
+            }
+            catch (...)
+            {
+                const auto err = std::current_exception();
+                try
+                {
+                    std::rethrow_exception(err);
+                }
+                catch (const std::exception &ex)
+                {
+                    Log(std::string("Asynchronous writer halted after error: ") + ex.what());
+                }
+                catch (...)
+                {
+                    Log("Asynchronous writer halted after unknown error");
+                }
+                std::lock_guard<std::mutex> lock(asyncMutex_);
+                asyncError_ = err;
+                asyncQueue_.clear();
+            }
+            asyncRunning_.store(false);
+            asyncCvFlushed_.notify_all();
+        }
+
+        void ProcessAsyncBatch(const std::vector<AsyncItem> &batch)
+        {
+            auto tx = ThisTransaction();
+            try
+            {
+                for (const auto &item : batch)
+                {
+                    item.task(*this);
+                }
+                tx.Commit();
+            }
+            catch (...)
+            {
+                try
+                {
+                    tx.Rollback();
+                }
+                catch (...)
+                {
+                }
+                throw;
+            }
+        }
+
         Driver driver_;
         std::string uri_;
         CoreOptions coreOptions_;
@@ -480,5 +715,15 @@ namespace tessera
         std::thread::id txOwner_{};
         std::vector<std::string> txStack_;
         uint64_t savepointCounter_ = 0;
+
+        mutable std::mutex asyncMutex_;
+        std::condition_variable asyncCvNotEmpty_;
+        std::condition_variable asyncCvFlushed_;
+        std::deque<AsyncItem> asyncQueue_;
+        std::atomic<bool> asyncRunning_{false};
+        uint64_t asyncEnqueueVersion_ = 0;
+        uint64_t asyncFlushedVersion_ = 0;
+        std::exception_ptr asyncError_;
+        std::thread asyncWorker_;
     };
 } // namespace tessera

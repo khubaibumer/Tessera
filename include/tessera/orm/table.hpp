@@ -10,6 +10,7 @@
 #include "../query/join_builder.hpp"
 #include "../query/query_builder.hpp"
 #include "../schema/schema_generator.hpp"
+#include "../schema/shared_sequence.hpp"
 #include "database.hpp"
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -60,19 +62,46 @@ namespace tessera
         [[nodiscard]] bool IsTemp() const noexcept { return isTemp_; }
 
         // ---------------------------------------------------------------------
+        // Asynchronous Fire-and-Forget Writes
+        // ---------------------------------------------------------------------
+
+        void InsertAsync(T item)
+        {
+            db_.template InsertAsync<T>(std::move(item), isTemp_);
+        }
+
+        void InsertAsync(std::vector<T> items)
+        {
+            db_.template InsertAsync<T>(std::move(items), isTemp_);
+        }
+
+        void FlushAsync() const { db_.FlushAsync(); }
+        [[nodiscard]] size_t PendingAsyncCount() const { return db_.PendingAsyncCount(); }
+
+        // ---------------------------------------------------------------------
         // Insert (Stage / Write)
         // ---------------------------------------------------------------------
 
         /// @brief Inserts a row without starting a transaction.
         int64_t Stage(const T &item)
         {
-            return StageInsertImpl(item);
+            int64_t generatedKey = 0;
+            return StageWithSharedSequence(item, generatedKey);
         }
 
-        /// @brief Inserts a row without starting a transaction and writes back its generated AUTOINCREMENT key.
+        /// @brief Inserts a row without starting a transaction and writes back its generated key.
         int64_t Stage(T &item)
         {
-            const int64_t rowid = StageInsertImpl(item);
+            int64_t generatedKey = 0;
+            const int64_t rowid = StageWithSharedSequence(item, generatedKey);
+            if constexpr (has_shared_sequence_v<T>)
+            {
+                if (generatedKey != 0)
+                {
+                    item.*(detail::SharedSequenceMember<T>()) =
+                        static_cast<detail::shared_sequence_value_t<T>>(generatedKey);
+                }
+            }
             detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
             {
                 using FieldType = typename std::decay_t<decltype(field)>::value_type;
@@ -131,36 +160,55 @@ namespace tessera
             return StageUpsertWithColumns(item, PrimaryKeyColumns());
         }
 
+        bool StageUpsert(T &item) requires(has_shared_sequence_v<T>)
+        {
+            return StageUpsertWithColumns(item, PrimaryKeyColumns());
+        }
+
         template <typename... MemberTypes>
         bool StageUpsert(const T &item, const ConflictTarget<T, MemberTypes...> &target)
         {
             return StageUpsertWithColumns(item, ResolveConflictColumns(target));
         }
 
+        template <typename... MemberTypes>
+        bool StageUpsert(T &item, const ConflictTarget<T, MemberTypes...> &target) requires(has_shared_sequence_v<T>)
+        {
+            return StageUpsertWithColumns(item, ResolveConflictColumns(target));
+        }
+
         bool StageUpsert(const std::vector<T> &items)
         {
-            const auto cols = PrimaryKeyColumns();
-            bool changed = false;
-            for (const auto &item : items)
-            {
-                changed = StageUpsertWithColumns(item, cols) || changed;
-            }
-            return changed;
+            return StageUpsertBatch(items, PrimaryKeyColumns());
+        }
+
+        bool StageUpsert(std::vector<T> &items) requires(has_shared_sequence_v<T>)
+        {
+            return StageUpsertBatch(items, PrimaryKeyColumns());
         }
 
         template <typename... MemberTypes>
         bool StageUpsert(const std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
         {
-            const auto cols = ResolveConflictColumns(target);
-            bool changed = false;
-            for (const auto &item : items)
-            {
-                changed = StageUpsertWithColumns(item, cols) || changed;
-            }
-            return changed;
+            return StageUpsertBatch(items, ResolveConflictColumns(target));
+        }
+
+        template <typename... MemberTypes>
+        bool StageUpsert(std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
+            requires(has_shared_sequence_v<T>)
+        {
+            return StageUpsertBatch(items, ResolveConflictColumns(target));
         }
 
         bool Upsert(const T &item)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(item);
+            tx.Commit();
+            return changed;
+        }
+
+        bool Upsert(T &item) requires(has_shared_sequence_v<T>)
         {
             Transaction<Driver> tx(db_);
             const bool changed = StageUpsert(item);
@@ -177,7 +225,24 @@ namespace tessera
             return changed;
         }
 
+        template <typename... MemberTypes>
+        bool Upsert(T &item, const ConflictTarget<T, MemberTypes...> &target) requires(has_shared_sequence_v<T>)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(item, target);
+            tx.Commit();
+            return changed;
+        }
+
         bool Upsert(const std::vector<T> &items)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(items);
+            tx.Commit();
+            return changed;
+        }
+
+        bool Upsert(std::vector<T> &items) requires(has_shared_sequence_v<T>)
         {
             Transaction<Driver> tx(db_);
             const bool changed = StageUpsert(items);
@@ -187,6 +252,16 @@ namespace tessera
 
         template <typename... MemberTypes>
         bool Upsert(const std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
+        {
+            Transaction<Driver> tx(db_);
+            const bool changed = StageUpsert(items, target);
+            tx.Commit();
+            return changed;
+        }
+
+        template <typename... MemberTypes>
+        bool Upsert(std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
+            requires(has_shared_sequence_v<T>)
         {
             Transaction<Driver> tx(db_);
             const bool changed = StageUpsert(items, target);
@@ -636,13 +711,126 @@ namespace tessera
             return zeroAutoInc;
         }
 
-        int64_t StageInsertImpl(const T &item)
+        template <typename Callable>
+        auto WithSharedSequenceTransaction(Callable &&operation)
+        {
+            if constexpr (has_shared_sequence_v<T>)
+            {
+                if (!isTemp_)
+                {
+                    Transaction<Driver> tx(db_);
+                    const auto result = operation();
+                    tx.Commit();
+                    return result;
+                }
+            }
+            return operation();
+        }
+
+        int64_t ReserveSharedSequence([[maybe_unused]] const T &item)
+        {
+            if constexpr (has_shared_sequence_v<T>)
+            {
+                if (isTemp_)
+                {
+                    return 0;
+                }
+                const auto explicitKey = static_cast<int64_t>(item.*(detail::SharedSequenceMember<T>()));
+                const char *seqName = SharedSequenceTraits<T>::name;
+                int64_t generatedKey = 0;
+
+                {
+                    auto stmt = db_.AcquireStatement(detail::SharedSequenceValueSql<dialect_type>());
+                    stmt.Binder().BindText(1, seqName);
+                    if (stmt.Step() != StepResult::Row)
+                    {
+                        throw std::logic_error(std::string("Shared sequence '") + seqName +
+                                               "' is not initialized; call Initialize<" + TableTraits<T>::name +
+                                               ">() first");
+                    }
+                    if (explicitKey == 0)
+                    {
+                        using ValueT = detail::shared_sequence_value_t<T>;
+                        const auto current = detail::TypeBinding<ValueT>::Extract(stmt.Reader(), 0);
+                        if (current == std::numeric_limits<ValueT>::max())
+                        {
+                            throw std::overflow_error(std::string("Shared sequence '") + seqName +
+                                                      "' exhausted the mapped primary key range");
+                        }
+                        generatedKey = static_cast<int64_t>(current) + 1;
+                    }
+                }
+
+                auto adv = db_.AcquireStatement(detail::SharedSequenceAdvanceSql<dialect_type>());
+                adv.Binder().BindInt64(1, explicitKey == 0 ? generatedKey : explicitKey);
+                adv.Binder().BindText(2, seqName);
+                (void)adv.Step();
+                return generatedKey;
+            }
+            else
+            {
+                return 0;
+            }
+        }
+
+        [[nodiscard]] std::optional<int64_t> FindUpsertSequenceKey(const T &item,
+                                                                   const std::vector<std::string> &columns)
+            requires(has_shared_sequence_v<T>)
+        {
+            if constexpr (Driver::kSupportsSchemaInspection)
+            {
+                if (!db_.Backend().HasUniqueConstraintOn(TableTraits<T>::name, columns, true))
+                {
+                    throw std::invalid_argument(
+                        "Mutable shared-sequence upserts require BINARY-collated unique conflict indexes");
+                }
+            }
+
+            const char *seqCol = Column(detail::SharedSequenceMember<T>()).ColumnName();
+            SqlBuilder<dialect_type> b;
+            b.Raw("SELECT ").Ident(seqCol).Raw(" FROM ").QualifiedTable(TableTraits<T>::name, isTemp_).Raw(" WHERE ");
+            for (size_t i = 0; i < columns.size(); ++i)
+            {
+                if (i != 0)
+                {
+                    b.Raw(" AND ");
+                }
+                b.Ident(columns[i]).Raw(" = ").Param();
+            }
+            b.Pagination(size_t{1}, std::nullopt).Raw(';');
+
+            auto stmt = db_.AcquireStatement(b.View());
+            int index = 1;
+            for (const auto &col : columns)
+            {
+                detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+                {
+                    if (col == field.name)
+                    {
+                        detail::BindField(field, stmt.Binder(), index++, item.*(field.member_ptr));
+                    }
+                });
+            }
+            if (stmt.Step() != StepResult::Row)
+            {
+                return std::nullopt;
+            }
+            return detail::TypeBinding<detail::shared_sequence_value_t<T>>::Extract(stmt.Reader(), 0);
+        }
+
+        int64_t StageWithSharedSequence(const T &item, int64_t &generatedKey)
+        {
+            return WithSharedSequenceTransaction([&] { return StageInsertImpl(item, generatedKey); });
+        }
+
+        int64_t StageInsertImpl(const T &item, int64_t &generatedKey)
         {
             auto lock = db_.LockWrite();
+            generatedKey = ReserveSharedSequence(item);
 
             if constexpr (!dialect_type::kAutoIncUsesNullBind)
             {
-                if (HasZeroAutoIncrementKey(item))
+                if (generatedKey == 0 && HasZeroAutoIncrementKey(item))
                 {
                     const std::string &sql = GetInsertAutoIncSql(isTemp_);
                     auto stmt = db_.AcquireStatement(sql);
@@ -671,6 +859,11 @@ namespace tessera
             detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
             {
                 using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                if (generatedKey != 0 && detail::IsSharedSequenceField<T>(field))
+                {
+                    binder.BindInt64(index++, generatedKey);
+                    return;
+                }
                 if constexpr (dialect_type::kAutoIncUsesNullBind &&
                               std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
                 {
@@ -687,31 +880,77 @@ namespace tessera
             return db_.LastInsertRowId();
         }
 
-        bool StageUpsertWithColumns(const T &item, const std::vector<std::string> &conflictColumns)
+        template <typename Rows>
+        bool StageUpsertBatch(Rows &items, const std::vector<std::string> &cols)
         {
-            auto lock = db_.LockWrite();
-            const std::string sql = BuildUpsertSql(isTemp_, conflictColumns);
-            auto stmt = db_.AcquireStatement(sql);
-            auto &binder = stmt.Binder();
-
-            int index = 1;
-            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+            bool changed = false;
+            for (auto &item : items)
             {
-                using FieldType = typename std::decay_t<decltype(field)>::value_type;
-                if constexpr (dialect_type::kAutoIncUsesNullBind &&
-                              std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
+                changed = StageUpsertWithColumns(item, cols) || changed;
+            }
+            return changed;
+        }
+
+        template <typename Item>
+        bool StageUpsertWithColumns(Item &item, const std::vector<std::string> &conflictColumns)
+        {
+            return WithSharedSequenceTransaction([&]
+            {
+                auto lock = db_.LockWrite();
+                std::optional<int64_t> existingKey;
+                if constexpr (has_shared_sequence_v<T> && !std::is_const_v<Item>)
                 {
-                    if ((field.flags & AUTOINCREMENT) != 0 && item.*(field.member_ptr) == 0)
+                    if (!isTemp_)
                     {
-                        binder.BindNull(index++);
-                        return;
+                        const std::string_view seqCol = Column(detail::SharedSequenceMember<T>()).ColumnName();
+                        if (std::find(conflictColumns.begin(), conflictColumns.end(), seqCol) == conflictColumns.end())
+                        {
+                            existingKey = FindUpsertSequenceKey(item, conflictColumns);
+                        }
                     }
                 }
-                detail::BindField(field, binder, index++, item.*(field.member_ptr));
-            });
 
-            (void)stmt.Step();
-            return db_.AffectedRows() != 0;
+                const int64_t generatedKey = ReserveSharedSequence(item);
+                const std::string sql = BuildUpsertSql(isTemp_, conflictColumns);
+                auto stmt = db_.AcquireStatement(sql);
+                auto &binder = stmt.Binder();
+
+                int index = 1;
+                detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
+                {
+                    using FieldType = typename std::decay_t<decltype(field)>::value_type;
+                    if (generatedKey != 0 && detail::IsSharedSequenceField<T>(field))
+                    {
+                        binder.BindInt64(index++, generatedKey);
+                        return;
+                    }
+                    if constexpr (dialect_type::kAutoIncUsesNullBind &&
+                                  std::is_integral_v<FieldType> && !std::is_same_v<FieldType, bool>)
+                    {
+                        if ((field.flags & AUTOINCREMENT) != 0 && item.*(field.member_ptr) == 0)
+                        {
+                            binder.BindNull(index++);
+                            return;
+                        }
+                    }
+                    detail::BindField(field, binder, index++, item.*(field.member_ptr));
+                });
+
+                (void)stmt.Step();
+
+                if constexpr (has_shared_sequence_v<T> && !std::is_const_v<Item>)
+                {
+                    if (!isTemp_)
+                    {
+                        const int64_t persistedKey = existingKey.value_or(
+                            generatedKey != 0 ? generatedKey
+                                              : static_cast<int64_t>(item.*(detail::SharedSequenceMember<T>())));
+                        item.*(detail::SharedSequenceMember<T>()) =
+                            static_cast<detail::shared_sequence_value_t<T>>(persistedKey);
+                    }
+                }
+                return db_.AffectedRows() != 0;
+            });
         }
 
         static std::vector<std::string> PrimaryKeyColumns()

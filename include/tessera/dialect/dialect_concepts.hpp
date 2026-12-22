@@ -35,11 +35,13 @@ namespace tessera
         { D::kIndexedPlaceholders } -> std::convertible_to<bool>;
         { D::kSupportsReturning } -> std::convertible_to<bool>;
         { D::kAutoIncUsesNullBind } -> std::convertible_to<bool>;
+        { D::kSupportsWithoutRowid } -> std::convertible_to<bool>;
         { D::kDefaultSchema } -> std::convertible_to<std::string_view>;
         { D::kTempSchema } -> std::convertible_to<std::string_view>;
 
         { D::TypeName(sqlType) } -> std::convertible_to<std::string_view>;
         { D::AutoIncrementClause() } -> std::convertible_to<std::string_view>;
+        { D::ScalarMaxFunc() } -> std::convertible_to<std::string_view>;
         { D::ReferentialActionSql(action) } -> std::convertible_to<std::string_view>;
         { D::AlwaysTrueSql() } -> std::convertible_to<std::string_view>;
         { D::AlwaysFalseSql() } -> std::convertible_to<std::string_view>;

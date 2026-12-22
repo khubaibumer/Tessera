@@ -21,6 +21,7 @@ namespace tessera
         static constexpr bool kIndexedPlaceholders = false;
         static constexpr bool kSupportsReturning = true;
         static constexpr bool kAutoIncUsesNullBind = true;
+        static constexpr bool kSupportsWithoutRowid = true;
         static constexpr std::string_view kDefaultSchema = "main";
         static constexpr std::string_view kTempSchema = "temp";
 
@@ -53,6 +54,11 @@ namespace tessera
         [[nodiscard]] static constexpr std::string_view AutoIncrementClause() noexcept
         {
             return "PRIMARY KEY AUTOINCREMENT";
+        }
+
+        [[nodiscard]] static constexpr std::string_view ScalarMaxFunc() noexcept
+        {
+            return "MAX";
         }
 
         [[nodiscard]] static constexpr std::string_view ReferentialActionSql(ReferentialAction action) noexcept
