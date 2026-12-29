@@ -36,10 +36,12 @@ namespace tessera
         { D::kSupportsReturning } -> std::convertible_to<bool>;
         { D::kAutoIncUsesNullBind } -> std::convertible_to<bool>;
         { D::kSupportsWithoutRowid } -> std::convertible_to<bool>;
+        { D::kInlineTableIndexes } -> std::convertible_to<bool>;
         { D::kDefaultSchema } -> std::convertible_to<std::string_view>;
         { D::kTempSchema } -> std::convertible_to<std::string_view>;
 
         { D::TypeName(sqlType) } -> std::convertible_to<std::string_view>;
+        { D::KeyedTextTypeName() } -> std::convertible_to<std::string_view>;
         { D::AutoIncrementClause() } -> std::convertible_to<std::string_view>;
         { D::ScalarMaxFunc() } -> std::convertible_to<std::string_view>;
         { D::ReferentialActionSql(action) } -> std::convertible_to<std::string_view>;
@@ -53,6 +55,7 @@ namespace tessera
         { D::AppendCreateIndex(sql, name, tableName, cols, flag, flag) } -> std::same_as<void>;
         { D::AppendPagination(sql, optSize, optSize) } -> std::same_as<void>;
         { D::AppendUpsertConflict(sql, cols, cols) } -> std::same_as<void>;
+        { D::AppendSequenceSeedUpsert(sql, tableName, name, name) } -> std::same_as<void>;
 
         { D::BeginWriteTransactionSql() } -> std::convertible_to<std::string_view>;
         { D::BeginReadTransactionSql() } -> std::convertible_to<std::string_view>;

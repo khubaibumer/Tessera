@@ -52,6 +52,23 @@ else()
     tessera_add_compile_fail_test(compile_fail_postgres_opt_in_guard compile_fail/postgres_opt_in_guard.cpp TESSERA_VERIFY_OPT_IN)
 endif()
 
+if(TESSERA_ENABLE_MYSQL)
+    tessera_add_test(tessera_phase8_mysql_test test_phase8_mysql.cpp mysql)
+else()
+    add_executable(tessera_phase8_mysql_test test_phase8_mysql.cpp)
+    target_include_directories(tessera_phase8_mysql_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/stub_mysql")
+    target_compile_definitions(tessera_phase8_mysql_test PRIVATE TESSERA_HAS_MYSQL=1 TESSERA_USING_STUB_MYSQL=1)
+    target_link_libraries(tessera_phase8_mysql_test PRIVATE Tessera::tessera tessera_warnings GTest::gtest_main)
+    if(TESSERA_ENABLE_COVERAGE)
+        tessera_enable_coverage(tessera_phase8_mysql_test)
+    endif()
+    gtest_discover_tests(tessera_phase8_mysql_test
+        DISCOVERY_MODE PRE_TEST
+        PROPERTIES TIMEOUT 60 LABELS mysql
+    )
+    tessera_add_compile_fail_test(compile_fail_mysql_opt_in_guard compile_fail/mysql_opt_in_guard.cpp TESSERA_VERIFY_OPT_IN)
+endif()
+
 tessera_add_compile_fail_test(compile_fail_duplicate_codec compile_fail/invalid_codec_cases.cpp CASE_DUPLICATE_CODEC)
 tessera_add_compile_fail_test(compile_fail_optional_storage compile_fail/invalid_codec_cases.cpp CASE_OPTIONAL_STORAGE)
 tessera_add_compile_fail_test(compile_fail_string_view_storage compile_fail/invalid_codec_cases.cpp CASE_STRING_VIEW_STORAGE)

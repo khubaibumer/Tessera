@@ -110,7 +110,7 @@ namespace tessera::detail
         sql.append(" (");
         Dialect::AppendQuotedIdentifier(sql, "name");
         sql.push_back(' ');
-        sql.append(Dialect::TypeName(SqlType::Text));
+        sql.append(Dialect::KeyedTextTypeName());
         sql.append(" PRIMARY KEY NOT NULL, ");
         Dialect::AppendQuotedIdentifier(sql, "value");
         sql.push_back(' ');
@@ -143,20 +143,9 @@ namespace tessera::detail
             .Raw("), 0)) FROM ")
             .QualifiedTable(TableTraits<T>::name, false)
             .Raw(" WHERE ")
-            .Raw(Dialect::AlwaysTrueSql())
-            .Raw(" ON CONFLICT(")
-            .Ident("name")
-            .Raw(") DO UPDATE SET ")
-            .Ident("value")
-            .Raw(" = ")
-            .Raw(Dialect::ScalarMaxFunc())
-            .Raw("(")
-            .Ident(kSharedSequenceTable, "table")
-            .Raw('.')
-            .Ident("value")
-            .Raw(", excluded.")
-            .Ident("value")
-            .Raw(");");
+            .Raw(Dialect::AlwaysTrueSql());
+        Dialect::AppendSequenceSeedUpsert(b.MutableSql(), kSharedSequenceTable, "name", "value");
+        b.Raw(';');
         return std::move(b).Finish();
     }
 

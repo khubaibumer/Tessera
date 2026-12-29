@@ -281,7 +281,7 @@ namespace tessera
                 throw DatabaseError(ErrorCategory::Misuse, 0, 0, "MockDriver is closed", std::string(sql));
             }
             state_.history.push_back(MockExecutionRecord{std::string(sql), {}});
-            if (sql.starts_with("BEGIN"))
+            if (sql.starts_with("BEGIN") || sql.starts_with("START TRANSACTION"))
             {
                 state_.inTransaction = true;
             }

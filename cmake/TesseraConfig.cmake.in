@@ -10,6 +10,16 @@ if(@TESSERA_ENABLE_POSTGRES@)
     find_dependency(PostgreSQL)
 endif()
 
+if(@TESSERA_ENABLE_MYSQL@)
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(TESSERA_MYSQL QUIET IMPORTED_TARGET mysqlclient)
+        if(NOT TESSERA_MYSQL_FOUND)
+            pkg_check_modules(TESSERA_MYSQL QUIET IMPORTED_TARGET libmariadb)
+        endif()
+    endif()
+endif()
+
 include("${CMAKE_CURRENT_LIST_DIR}/TesseraTargets.cmake")
 
 check_required_components(Tessera)

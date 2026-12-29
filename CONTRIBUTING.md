@@ -33,12 +33,18 @@ cmake --build build-cov --target tessera_coverage
 ./build/benchmarks/tessera_benchmark 20000 5
 ```
 
-### Opt-In PostgreSQL Testing
+### Opt-In PostgreSQL & MySQL Testing
 
 ```bash
+# PostgreSQL (requires libpq-dev)
 cmake -B build-pg -DCMAKE_BUILD_TYPE=Release -DTESSERA_ENABLE_POSTGRES=ON -DTESSERA_BUILD_TESTS=ON
 cmake --build build-pg --parallel
 TESSERA_PG_TEST_DSN="postgresql://user:pass@localhost/db" ctest --test-dir build-pg --output-on-failure
+
+# MySQL / MariaDB (requires libmysqlclient-dev or libmariadb-dev)
+cmake -B build-mysql -DCMAKE_BUILD_TYPE=Release -DTESSERA_ENABLE_MYSQL=ON -DTESSERA_BUILD_TESTS=ON
+cmake --build build-mysql --parallel
+TESSERA_MYSQL_TEST_DSN="mysql://user:pass@127.0.0.1:3306/db" ctest --test-dir build-mysql --output-on-failure
 ```
 
 ## Licensing

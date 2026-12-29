@@ -16,8 +16,9 @@
 #include "core/version.hpp"
 #include "core/wire_concepts.hpp"
 
-// 2. Dialect layer (SQLite default + PostgreSQL dialect)
+// 2. Dialect layer (SQLite default + PostgreSQL + MySQL/MariaDB dialects)
 #include "dialect/dialect_concepts.hpp"
+#include "dialect/mysql_dialect.hpp"
 #include "dialect/postgres_dialect.hpp"
 #include "dialect/sql_builder.hpp"
 #include "dialect/sqlite_dialect.hpp"

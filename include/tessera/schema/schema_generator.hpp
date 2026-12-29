@@ -88,6 +88,30 @@ namespace tessera::detail
             Dialect::AppendCreateTablePrefix(sql, Traits::name, isTemp);
             sql.append(" (");
 
+            // Collect columns that participate in table-level UNIQUE or INDEX constraints so dialects like
+            // MySQL can map keyed TEXT columns to VARCHAR(255) instead of unbounded TEXT.
+            std::vector<std::string> keyedCols;
+            if constexpr (has_table_constraints_v<T>)
+            {
+                ForEach(TableConstraints<T>::constraints, [&](const auto &constraint)
+                {
+                    using C = std::decay_t<decltype(constraint)>;
+                    if constexpr (IsUniqueConstraint<C>::value || IsIndexConstraint<C>::value)
+                    {
+                        std::apply(
+                            [&](auto... member)
+                            {
+                                (keyedCols.emplace_back(ColumnName<T>(member)), ...);
+                            },
+                            constraint.members);
+                    }
+                    else if constexpr (IsForeignKeyConstraint<C>::value)
+                    {
+                        keyedCols.emplace_back(ColumnName<T>(constraint.member));
+                    }
+                });
+            }
+
             bool first = true;
             ForEach(Traits::fields, [&](const auto &field)
             {
@@ -98,9 +122,20 @@ namespace tessera::detail
                 }
                 first = false;
 
+                const SqlType logicalType = FieldSqlType(field);
+                const bool isKeyed = ((field.flags & (PRIMARY_KEY | UNIQUE | INDEXED)) != 0) ||
+                                     (std::find(keyedCols.begin(), keyedCols.end(), field.name) != keyedCols.end());
+
                 Dialect::AppendQuotedIdentifier(sql, field.name);
                 sql.push_back(' ');
-                sql.append(Dialect::TypeName(FieldSqlType(field)));
+                if (logicalType == SqlType::Text && isKeyed)
+                {
+                    sql.append(Dialect::KeyedTextTypeName());
+                }
+                else
+                {
+                    sql.append(Dialect::TypeName(logicalType));
+                }
 
                 if ((field.flags & AUTOINCREMENT) != 0)
                 {
@@ -162,6 +197,31 @@ namespace tessera::detail
                             sql.append(Dialect::ReferentialActionSql(constraint.on_update));
                         }
                     }
+                    else if constexpr (Dialect::kInlineTableIndexes && IsIndexConstraint<C>::value)
+                    {
+                        ValidateSqlIdentifier(constraint.name, Dialect::kQuoteChar, "index");
+                        sql.append(IsIndexConstraint<C>::unique ? ", UNIQUE INDEX " : ", INDEX ");
+                        Dialect::AppendQuotedIdentifier(sql, constraint.name);
+                        sql.append(" (");
+                        AppendMembers(sql, constraint.members);
+                        sql.push_back(')');
+                    }
+                });
+            }
+
+            if constexpr (Dialect::kInlineTableIndexes)
+            {
+                ForEach(Traits::fields, [&](const auto &field)
+                {
+                    if ((field.flags & INDEXED) != 0)
+                    {
+                        const std::string idxName = std::string("idx_") + Traits::name + "_" + field.name;
+                        sql.append(", INDEX ");
+                        Dialect::AppendQuotedIdentifier(sql, idxName);
+                        sql.append(" (");
+                        Dialect::AppendQuotedIdentifier(sql, field.name);
+                        sql.push_back(')');
+                    }
                 });
             }
 
@@ -171,6 +231,11 @@ namespace tessera::detail
 
         static std::vector<std::string> CreateIndexesDdl(bool isTemp = false)
         {
+            if constexpr (Dialect::kInlineTableIndexes)
+            {
+                (void)isTemp;
+                return {};
+            }
             using Traits = TableTraits<T>;
             std::vector<std::string> indexes;
 
@@ -318,10 +383,10 @@ namespace tessera::detail
             else
             {
                 const auto actual = driver.InspectTableColumns(TableTraits<T>::name, isTemp);
-                std::vector<std::tuple<std::string, std::string, uint32_t>> expected;
+                std::vector<std::tuple<std::string, SqlType, uint32_t>> expected;
                 ForEach(TableTraits<T>::fields, [&](const auto &field)
                 {
-                    expected.emplace_back(field.name, std::string(Dialect::TypeName(FieldSqlType(field))), field.flags);
+                    expected.emplace_back(field.name, FieldSqlType(field), field.flags);
                 });
 
                 if (actual.size() != expected.size())
@@ -334,14 +399,19 @@ namespace tessera::detail
                 int expectedPkOrder = 0;
                 for (size_t i = 0; i < expected.size(); ++i)
                 {
-                    const auto &[expName, expType, flags] = expected[i];
+                    const auto &[expName, logicalType, flags] = expected[i];
+                    const std::string_view expType = Dialect::TypeName(logicalType);
+                    const std::string_view expKeyedType =
+                        (logicalType == SqlType::Text) ? Dialect::KeyedTextTypeName() : expType;
                     const auto &col = actual[i];
-                    if (col.name != expName || !CaseInsensitiveEqual(col.declaredType, expType))
+                    const bool typeOk = CaseInsensitiveEqual(col.declaredType, expType) ||
+                                        CaseInsensitiveEqual(col.declaredType, expKeyedType);
+                    if (col.name != expName || !typeOk)
                     {
                         throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
                                             "Existing table '" + std::string(TableTraits<T>::name) +
                                                 "' column '" + col.name + "' does not match mapped column '" +
-                                                expName + "' (" + expType + ")");
+                                                expName + "' (" + std::string(expType) + ")");
                     }
                     if (strictConstraints)
                     {

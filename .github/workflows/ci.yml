@@ -149,6 +149,49 @@ jobs:
           TESSERA_PG_TEST_DSN: postgresql://tessera:tessera_password@127.0.0.1:5432/tessera_test
         run: ctest --test-dir build-pg --output-on-failure
 
+  mysql-live:
+    name: Opt-In MySQL Driver (libmysqlclient + MySQL 8)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: tessera_root_password
+          MYSQL_DATABASE: tessera_test
+          MYSQL_USER: tessera
+          MYSQL_PASSWORD: tessera_password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -u tessera -ptessera_password"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install libsqlite3, libmysqlclient, and GTest
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libmysqlclient-dev libgtest-dev pkg-config
+
+      - name: Configure with TESSERA_ENABLE_MYSQL=ON
+        run: >
+          cmake -B build-mysql
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_STANDARD=20
+          -DTESSERA_ENABLE_MYSQL=ON
+          -DTESSERA_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build-mysql --parallel
+
+      - name: Run full CTest suite including live MySQL
+        env:
+          TESSERA_MYSQL_TEST_DSN: mysql://tessera:tessera_password@127.0.0.1:3306/tessera_test
+        run: ctest --test-dir build-mysql --output-on-failure
+
   coverage:
     name: Code Coverage (GCC, gcovr)
     runs-on: ubuntu-latest

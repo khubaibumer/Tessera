@@ -540,18 +540,21 @@ namespace tessera
             std::string_view colSqlType;
             detail::VisitField<T>(column.member_ptr, [&](const auto &field)
             {
+                SqlType logical = SqlType::Text;
                 if constexpr (detail::has_field_codec_v<std::decay_t<decltype(field)>>)
                 {
-                    colSqlType = dialect_type::TypeName(detail::FieldSqlType(field));
+                    logical = detail::FieldSqlType(field);
                 }
                 else if constexpr (detail::BindableType<Value>)
                 {
-                    colSqlType = dialect_type::TypeName(detail::TypeBinding<std::decay_t<Value>>::sql_type);
+                    logical = detail::TypeBinding<std::decay_t<Value>>::sql_type;
                 }
                 else
                 {
                     throw std::invalid_argument("WhereInTemp value type does not have a valid TypeBinding");
                 }
+                colSqlType = (logical == SqlType::Text) ? dialect_type::KeyedTextTypeName()
+                                                        : dialect_type::TypeName(logical);
             });
 
             auto cleanupTemp = [&]() noexcept

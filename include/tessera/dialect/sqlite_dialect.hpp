@@ -22,6 +22,7 @@ namespace tessera
         static constexpr bool kSupportsReturning = true;
         static constexpr bool kAutoIncUsesNullBind = true;
         static constexpr bool kSupportsWithoutRowid = true;
+        static constexpr bool kInlineTableIndexes = false;
         static constexpr std::string_view kDefaultSchema = "main";
         static constexpr std::string_view kTempSchema = "temp";
 
@@ -48,6 +49,11 @@ namespace tessera
                 case SqlType::Blob:
                     return "BLOB";
             }
+            return "TEXT";
+        }
+
+        [[nodiscard]] static constexpr std::string_view KeyedTextTypeName() noexcept
+        {
             return "TEXT";
         }
 
@@ -166,6 +172,24 @@ namespace tessera
                 sql.append(" = excluded.");
                 AppendQuotedIdentifier(sql, updateCols[i]);
             }
+        }
+
+        static void AppendSequenceSeedUpsert(std::string &sql,
+                                             std::string_view tableName,
+                                             std::string_view keyCol,
+                                             std::string_view valCol)
+        {
+            sql.append(" ON CONFLICT(");
+            AppendQuotedIdentifier(sql, keyCol);
+            sql.append(") DO UPDATE SET ");
+            AppendQuotedIdentifier(sql, valCol);
+            sql.append(" = MAX(");
+            AppendQuotedIdentifier(sql, tableName);
+            sql.push_back('.');
+            AppendQuotedIdentifier(sql, valCol);
+            sql.append(", excluded.");
+            AppendQuotedIdentifier(sql, valCol);
+            sql.push_back(')');
         }
 
         [[nodiscard]] static constexpr std::string_view BeginWriteTransactionSql() noexcept
