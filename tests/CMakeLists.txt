@@ -3,6 +3,9 @@
 function(tessera_add_test target source label)
     add_executable(${target} ${source})
     target_link_libraries(${target} PRIVATE Tessera::tessera tessera_warnings GTest::gtest_main)
+    if(TESSERA_ENABLE_COVERAGE)
+        tessera_enable_coverage(${target})
+    endif()
     gtest_discover_tests(${target}
         DISCOVERY_MODE PRE_TEST
         PROPERTIES TIMEOUT 60 LABELS ${label}
@@ -10,6 +13,9 @@ function(tessera_add_test target source label)
 endfunction()
 
 function(tessera_add_compile_fail_test name source define_name)
+    if(MSVC)
+        return()
+    endif()
     add_test(
         NAME ${name}
         COMMAND ${CMAKE_CXX_COMPILER}
@@ -36,6 +42,9 @@ else()
     target_include_directories(tessera_phase6_postgres_test PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/stub_libpq")
     target_compile_definitions(tessera_phase6_postgres_test PRIVATE TESSERA_HAS_POSTGRES=1 TESSERA_USING_STUB_LIBPQ=1)
     target_link_libraries(tessera_phase6_postgres_test PRIVATE Tessera::tessera tessera_warnings GTest::gtest_main)
+    if(TESSERA_ENABLE_COVERAGE)
+        tessera_enable_coverage(tessera_phase6_postgres_test)
+    endif()
     gtest_discover_tests(tessera_phase6_postgres_test
         DISCOVERY_MODE PRE_TEST
         PROPERTIES TIMEOUT 60 LABELS postgres

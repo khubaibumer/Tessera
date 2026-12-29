@@ -21,8 +21,14 @@ option(TESSERA_ENABLE_POSTGRES "Enable opt-in PostgreSQL (libpq) driver" OFF)
 option(TESSERA_BUILD_TESTS "Build Tessera test suite" ${TESSERA_IS_TOP_LEVEL})
 option(TESSERA_BUILD_BENCHMARKS "Build Tessera benchmarks" OFF)
 option(TESSERA_BUILD_EXAMPLES "Build Tessera examples" OFF)
+option(TESSERA_ENABLE_COVERAGE "Instrument tests for gcovr code coverage" OFF)
+
+if(TESSERA_ENABLE_COVERAGE)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/TesseraCoverage.cmake")
+endif()
 
 add_library(Tessera INTERFACE)
+set_target_properties(Tessera PROPERTIES EXPORT_NAME tessera)
 add_library(Tessera::tessera ALIAS Tessera)
 
 target_compile_features(Tessera INTERFACE cxx_std_20)

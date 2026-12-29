@@ -1,0 +1,266 @@
+name: CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  cpp-matrix:
+    name: ${{ matrix.name }} (C++${{ matrix.std }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Ubuntu GCC
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            std: 20
+          - name: Ubuntu GCC
+            os: ubuntu-latest
+            cc: gcc
+            cxx: g++
+            std: 23
+          - name: Ubuntu Clang
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+            std: 20
+          - name: Ubuntu Clang
+            os: ubuntu-latest
+            cc: clang
+            cxx: clang++
+            std: 23
+          - name: macOS AppleClang
+            os: macos-latest
+            cc: clang
+            cxx: clang++
+            std: 20
+          - name: Windows MSVC
+            os: windows-latest
+            cc: cl
+            cxx: cl
+            std: 20
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies (Ubuntu)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libgtest-dev
+
+      - name: Install dependencies (macOS)
+        if: runner.os == 'macOS'
+        run: brew install sqlite googletest
+
+      - name: Install dependencies (Windows vcpkg)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install sqlite3:x64-windows gtest:x64-windows
+
+      - name: Configure CMake (Unix)
+        if: runner.os != 'Windows'
+        env:
+          CC: ${{ matrix.cc }}
+          CXX: ${{ matrix.cxx }}
+        run: >
+          cmake -B build
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+          -DCMAKE_CXX_STANDARD_REQUIRED=ON
+          -DTESSERA_BUILD_TESTS=ON
+          -DTESSERA_BUILD_EXAMPLES=ON
+          -DTESSERA_BUILD_BENCHMARKS=ON
+
+      - name: Configure CMake (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: >
+          cmake -B build
+          -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
+          -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+          -DCMAKE_CXX_STANDARD_REQUIRED=ON
+          -DTESSERA_BUILD_TESTS=ON
+          -DTESSERA_BUILD_EXAMPLES=ON
+          -DTESSERA_BUILD_BENCHMARKS=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel
+
+      - name: Run CTest suite
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Run example smoke checks (Unix)
+        if: runner.os != 'Windows'
+        run: |
+          ./build/examples/tessera_example_quickstart
+          ./build/examples/tessera_example_telemetry_stream
+
+  postgres-live:
+    name: Opt-In PostgreSQL Driver (libpq + Postgres 16)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tessera
+          POSTGRES_PASSWORD: tessera_password
+          POSTGRES_DB: tessera_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install libsqlite3, libpq, and GTest
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libpq-dev libgtest-dev
+
+      - name: Configure with TESSERA_ENABLE_POSTGRES=ON
+        run: >
+          cmake -B build-pg
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_CXX_STANDARD=20
+          -DTESSERA_ENABLE_POSTGRES=ON
+          -DTESSERA_BUILD_TESTS=ON
+
+      - name: Build
+        run: cmake --build build-pg --parallel
+
+      - name: Run full CTest suite including live PostgreSQL
+        env:
+          TESSERA_PG_TEST_DSN: postgresql://tessera:tessera_password@127.0.0.1:5432/tessera_test
+        run: ctest --test-dir build-pg --output-on-failure
+
+  coverage:
+    name: Code Coverage (GCC, gcovr)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # publishes coverage.json badge to the orphan `badges` branch on pushes to main
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install dependencies & gcovr
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev libgtest-dev
+          pipx install "gcovr>=8.3"
+
+      - name: Configure (instrumented Debug build)
+        run: >
+          cmake -B build-cov
+          -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_CXX_STANDARD=20
+          -DTESSERA_BUILD_TESTS=ON
+          -DTESSERA_BUILD_EXAMPLES=ON
+          -DTESSERA_ENABLE_COVERAGE=ON
+          -DTESSERA_COVERAGE_FAIL_UNDER_LINE=80
+
+      - name: Build
+        run: cmake --build build-cov --parallel
+
+      - name: Run tests and collect coverage
+        run: cmake --build build-cov --target tessera_coverage
+
+      - name: Publish coverage summary
+        if: always()
+        run: |
+          if [ -f build-cov/coverage/summary.md ]; then
+            cat build-cov/coverage/summary.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-report
+          path: build-cov/coverage/
+
+      # shields.io endpoint badge stored on an orphan `badges` branch so main's history stays clean
+      - name: Publish coverage badge
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          python3 - << 'EOF'
+          import json
+          pct = json.load(open("build-cov/coverage/summary.json"))["line_percent"]
+          color = "brightgreen" if pct >= 90 else "green" if pct >= 80 else "yellow" if pct >= 70 else "red"
+          badge = {"schemaVersion": 1, "label": "coverage", "message": f"{pct:.1f}%", "color": color}
+          json.dump(badge, open("/tmp/coverage.json", "w"))
+          print(badge)
+          EOF
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth=1 origin badges; then
+            git switch -c badges FETCH_HEAD
+          else
+            git switch --orphan badges
+          fi
+          git rm -rf --quiet . 2>/dev/null || true
+          cp /tmp/coverage.json coverage.json
+          git add coverage.json
+          if git diff --cached --quiet; then
+            echo "Coverage badge unchanged"
+          else
+            git commit -m "Update coverage badge [skip ci]"
+            git push origin badges
+          fi
+
+  package-verify:
+    name: CMake Install & Consumer find_package
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install SQLite3
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev
+
+      - name: Install Tessera to staging prefix
+        run: |
+          cmake -B build -DTESSERA_BUILD_TESTS=OFF -DTESSERA_BUILD_EXAMPLES=OFF
+          cmake --install build --prefix "${{ runner.temp }}/tessera-install"
+
+      - name: Verify downstream find_package(Tessera) consumer
+        run: |
+          mkdir -p "${{ runner.temp }}/consumer"
+          cat << 'EOF' > "${{ runner.temp }}/consumer/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.22)
+          project(tessera_consumer LANGUAGES CXX)
+          find_package(Tessera CONFIG REQUIRED)
+          add_executable(consumer main.cpp)
+          target_link_libraries(consumer PRIVATE Tessera::tessera)
+          EOF
+
+          cat << 'EOF' > "${{ runner.temp }}/consumer/main.cpp"
+          #include <tessera/tessera.hpp>
+          int main() {
+              tessera::Database db(":memory:");
+              return db.IsOpen() ? 0 : 1;
+          }
+          EOF
+
+          cmake -S "${{ runner.temp }}/consumer" \
+                -B "${{ runner.temp }}/consumer/build" \
+                -DCMAKE_PREFIX_PATH="${{ runner.temp }}/tessera-install"
+          cmake --build "${{ runner.temp }}/consumer/build"
+          "${{ runner.temp }}/consumer/build/consumer"
