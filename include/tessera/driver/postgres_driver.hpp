@@ -634,6 +634,47 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
+        /// @brief Inspects foreign key constraints declared on `tableName` via pg_constraint.
+        [[nodiscard]] std::vector<ForeignKeyInfo> InspectForeignKeys(std::string_view tableName) const
+        {
+            EnsureOpen("InspectForeignKeys");
+            const std::string sql =
+                "SELECT con.conname, refc.relname, con.confdeltype::text, con.confupdtype::text, "
+                "       ca.attname, ra.attname "
+                "FROM pg_constraint con "
+                "JOIN pg_class c ON c.oid = con.conrelid "
+                "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                "JOIN pg_class refc ON refc.oid = con.confrelid "
+                "JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(col_attnum, ref_attnum, ord) ON TRUE "
+                "JOIN pg_attribute ca ON ca.attrelid = con.conrelid AND ca.attnum = k.col_attnum "
+                "JOIN pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.ref_attnum "
+                "WHERE con.contype = 'f' AND n.nspname = current_schema() AND c.relname = $1 "
+                "ORDER BY con.conname, k.ord;";
+
+            auto stmt = Prepare(sql);
+            stmt->Binder().BindText(1, tableName);
+
+            std::vector<ForeignKeyInfo> result;
+            std::string currentName;
+            while (stmt->Step() == StepResult::Row)
+            {
+                const auto &r = stmt->Reader();
+                const std::string name(r.GetText(0));
+                if (result.empty() || name != currentName)
+                {
+                    currentName = name;
+                    ForeignKeyInfo info;
+                    info.referencedTable = std::string(r.GetText(1));
+                    info.onDelete = detail::ParseReferentialAction(r.GetText(2));
+                    info.onUpdate = detail::ParseReferentialAction(r.GetText(3));
+                    result.push_back(std::move(info));
+                }
+                result.back().columns.emplace_back(r.GetText(4));
+                result.back().referencedColumns.emplace_back(r.GetText(5));
+            }
+            return result;
+        }
+
         /// @brief Returns the raw libpq PGconn handle.
         [[nodiscard]] PGconn *RawHandle() const noexcept { return conn_; }
         /// @brief Returns the PostgreSQL connection URI used to open this driver.

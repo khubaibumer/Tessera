@@ -43,6 +43,21 @@ namespace tessera
         std::string collation;
     };
 
+    /// @brief Engine-neutral foreign key metadata returned by Driver::InspectForeignKeys.
+    struct ForeignKeyInfo
+    {
+        /// @brief Referencing column names on the child table in key order.
+        std::vector<std::string> columns;
+        /// @brief Referenced parent table name.
+        std::string referencedTable;
+        /// @brief Referenced column names on the parent table in key order.
+        std::vector<std::string> referencedColumns;
+        /// @brief Referential action executed on parent row deletion.
+        ReferentialAction onDelete = ReferentialAction::NoAction;
+        /// @brief Referential action executed on parent key update.
+        ReferentialAction onUpdate = ReferentialAction::NoAction;
+    };
+
     /// @brief Compile-time contract for a driver's prepared statement handle.
     template <typename S>
     concept PreparedStatementConcept =
@@ -103,5 +118,6 @@ namespace tessera
             { cdriver.TableExists(tableName) } -> std::same_as<bool>;
             { cdriver.InspectTableColumns(tableName, isTemp) } -> std::same_as<std::vector<ColumnInfo>>;
             { cdriver.HasUniqueConstraintOn(tableName, cols, requireBinary) } -> std::same_as<bool>;
+            { cdriver.InspectForeignKeys(tableName) } -> std::same_as<std::vector<ForeignKeyInfo>>;
         };
 } // namespace tessera

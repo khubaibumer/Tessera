@@ -27,6 +27,7 @@
 #include <iostream>
 #include <iterator>
 #include <mutex>
+#include <optional>
 #include <shared_mutex>
 #include <stdexcept>
 #include <string>
@@ -344,6 +345,7 @@ namespace tessera
                 driver_.ExecuteRaw(idxDdl);
             }
             detail::SchemaValidator<T, Driver>::VerifyUniqueConstraints(driver_, coreOptions_.strictConstraintValidation);
+            detail::SchemaValidator<T, Driver>::VerifyForeignKeys(driver_, coreOptions_.strictConstraintValidation);
 
             if constexpr (has_shared_sequence_v<T>)
             {
@@ -490,6 +492,10 @@ namespace tessera
         template <MappedTable T>
         tessera::Table<T, Driver> TempTable();
 
+        /// @brief Starts a variadic multi-table join chain rooted at mapped table T1.
+        template <MappedTable T1>
+        [[nodiscard]] auto From();
+
         /// @brief Starts an INNER JOIN between two mapped tables on the specified key columns.
         template <MappedTable T1, MappedTable T2, typename M1, typename M2>
         [[nodiscard]] auto Join(M1 T1::*m1, M2 T2::*m2);
@@ -497,6 +503,54 @@ namespace tessera
         /// @brief Starts a LEFT JOIN between two mapped tables on the specified key columns.
         template <MappedTable T1, MappedTable T2, typename M1, typename M2>
         [[nodiscard]] auto LeftJoin(M1 T1::*m1, M2 T2::*m2);
+
+        /// @brief Starts an INNER JOIN between T1 and T2 inferring the ON clause from TESSERA_FOREIGN_KEY.
+        template <MappedTable T1, MappedTable T2>
+        [[nodiscard]] auto Join();
+
+        /// @brief Starts a LEFT JOIN between T1 and T2 inferring the ON clause from TESSERA_FOREIGN_KEY.
+        template <MappedTable T1, MappedTable T2>
+        [[nodiscard]] auto LeftJoin();
+
+        /// @brief Finds all Child rows referencing `parent` via the unique TESSERA_FOREIGN_KEY from Child to Parent.
+        template <MappedTable Child, MappedTable Parent>
+        [[nodiscard]] std::vector<Child> FindRelated(const Parent &parent);
+
+        /// @brief Finds all Child rows referencing `parent` via explicitly specified foreign key columns.
+        template <MappedTable Child, MappedTable Parent, typename ChildMember, typename ParentMember>
+        [[nodiscard]] std::vector<Child> FindRelated(const Parent &parent,
+                                                     ChildMember Child::*fkMember,
+                                                     ParentMember Parent::*refMember);
+
+        /// @brief Finds the Parent row referenced by `child` via the unique TESSERA_FOREIGN_KEY from Child to Parent.
+        template <MappedTable Parent, MappedTable Child>
+        [[nodiscard]] std::optional<Parent> FindParent(const Child &child);
+
+        /// @brief Finds the Parent row referenced by `child` via explicitly specified foreign key columns.
+        template <MappedTable Parent, MappedTable Child, typename ChildMember, typename ParentMember>
+        [[nodiscard]] std::optional<Parent> FindParent(const Child &child,
+                                                       ChildMember Child::*fkMember,
+                                                       ParentMember Parent::*refMember);
+
+        /// @brief Batch-loads related Child rows for every Parent in `parents` without N+1 queries.
+        template <MappedTable Child, MappedTable Parent>
+        [[nodiscard]] std::vector<std::vector<Child>> Preload(const std::vector<Parent> &parents);
+
+        /// @brief Batch-loads related Child rows for every Parent in `parents` using explicit foreign key columns.
+        template <MappedTable Child, MappedTable Parent, typename ChildMember, typename ParentMember>
+        [[nodiscard]] std::vector<std::vector<Child>> Preload(const std::vector<Parent> &parents,
+                                                              ChildMember Child::*fkMember,
+                                                              ParentMember Parent::*refMember);
+
+        /// @brief Batch-loads referenced Parent rows for every Child in `children` without N+1 queries.
+        template <MappedTable Parent, MappedTable Child>
+        [[nodiscard]] std::vector<std::optional<Parent>> PreloadParents(const std::vector<Child> &children);
+
+        /// @brief Batch-loads referenced Parent rows for every Child in `children` using explicit foreign key columns.
+        template <MappedTable Parent, MappedTable Child, typename ChildMember, typename ParentMember>
+        [[nodiscard]] std::vector<std::optional<Parent>> PreloadParents(const std::vector<Child> &children,
+                                                                        ChildMember Child::*fkMember,
+                                                                        ParentMember Parent::*refMember);
 
         /// @brief Combines two or more Select projections from this database into a heterogeneous variant stream.
         template <typename... Projections>

@@ -47,10 +47,10 @@ Any custom SQL backend can be plugged in without modifying Tessera by implementi
   - Composite `PRIMARY_KEY` across multiple columns.
   - Multi-column `UNIQUE` constraints via `TESSERA_UNIQUE(...)`.
   - Named secondary indexes via `TESSERA_INDEX("name", ...)` and `TESSERA_UNIQUE_INDEX("name", ...)`.
-  - Declarative foreign keys via `TESSERA_FOREIGN_KEY(&Child::fk, &Parent::id, onDelete, onUpdate)` supporting `NoAction`, `Restrict`, `Cascade`, `SetNull`, and `SetDefault`.
+  - Declarative single and composite foreign keys via `TESSERA_FOREIGN_KEY(&Child::fk, &Parent::id, onDelete, onUpdate)` and `TESSERA_FOREIGN_KEY(FkColumns(...), FkColumns(...), onDelete, onUpdate)` with compile-time type & arity compatibility checks and support for `NoAction`, `Restrict`, `Cascade`, `SetNull`, and `SetDefault`.
 - **Inheritance support**: Mapping and querying inherited base-class members via `Column` / `Col` and `TESSERA_SHARED_SEQUENCE_FOR`.
 - **Temporary tables**: `InitializeTemp<T>()` and `TempTable<T>()` for session-local tables.
-- **Schema verification**: `Initialize<T>()` verifies existing table columns and types; enabling `CoreOptions::strictConstraintValidation` additionally verifies `PRIMARY KEY`, `NOT NULL`, `AUTOINCREMENT`, `UNIQUE` indexes, and `BINARY` primary-key collations.
+- **Schema verification**: `Initialize<T>()` verifies existing table columns and types; enabling `CoreOptions::strictConstraintValidation` additionally verifies `PRIMARY KEY`, `NOT NULL`, `AUTOINCREMENT`, `UNIQUE` indexes, `BINARY` primary-key collations, and `FOREIGN KEY` definitions (including composite keys and referential actions) via `Driver::InspectForeignKeys`.
 - **Cross-table monotonic sequences**: `TESSERA_SHARED_SEQUENCE` / `TESSERA_SHARED_SEQUENCE_FOR` backed by an internal `_tessera_sequences` table, portable across SQLite, PostgreSQL, and MySQL, with rollback safety and overflow checks.
 
 ---
@@ -107,9 +107,13 @@ Any custom SQL backend can be plugged in without modifying Tessera by implementi
 - **Aggregates & Projections**:
   - Scalar aggregates: `.Count(&T::col)`, `.CountDistinct(&T::col)`, `.Sum(&T::col)`, `.Avg(&T::col)`, `.Min(&T::col)`, `.Max(&T::col)`.
   - Custom DTO & scalar projections: `.Select(&T::col, AggSum(&T::x), CountAll(), ...).As<DTO>()` (also supports `AggAvg`, `AggMin`, `AggMax`, `AggCount`, `AggCountDistinct`).
-- **Joins**:
-  - `db.Join<T1, T2>(&T1::k1, &T2::k2)` / `table.InnerJoin(...)` and `db.LeftJoin<T1, T2>(...)` / `table.LeftJoin(...)`.
-  - Supports cross-table `.Where(...)`, `.OrderBy(...)`, `.Limit(...)`, `.Offset(...)`, and `.Select(...).As<DTO>()` with `std::optional` extraction for nullable `LEFT JOIN` columns.
+- **Multi-table Chained Joins & FK-Inferred Joins**:
+  - Variadic `db.From<T1>().InnerJoin<T2>(...).LeftJoin<T3>(...)` chains across arbitrary numbers of tables, plus `db.Join<T1, T2>(...)` / `db.LeftJoin<T1, T2>(...)` and `table.InnerJoin` / `table.LeftJoin`.
+  - Compile-time FK-inferred joins (`db.Join<T1, T2>()`, `db.From<T1>().InnerJoin<T2>().LeftJoin<T3>()`) automatically build single or composite `ON` clauses from `TESSERA_FOREIGN_KEY` metadata.
+  - Supports cross-table `.Where(...)` (chainable), `.OrderBy(...)`, `.Limit(...)`, `.Offset(...)`, `.Count()`, `.Exists()`, and `.Select(...).As<DTO>()` with `std::optional` extraction for nullable `LEFT JOIN` columns.
+- **Zero-Overhead Relationship Helpers & Batched Preload**:
+  - `db.FindRelated<Child>(parent)` (1-to-many) and `db.FindParent<Parent>(child)` (many-to-1, zero SQL when nullable FK is `std::nullopt`) with automatic single/composite FK discovery and explicit disambiguation overloads for multi-FK schemas.
+  - N+1-free `db.Preload<Child>(parents)` and `db.PreloadParents<Parent>(children)` batch-fetching related rows in chunked queries across SQLite, PostgreSQL, and MySQL (also available on `ReadOnlyDatabase`).
 - **Heterogeneous `UNION ALL`**:
   - `db.UnionAll(proj1, proj2, ...).OrderBy<ColPos>(dir).Limit(n).Offset(m).As<std::variant<DTO1, DTO2, ...>>()` with monotonic cross-branch parameter numbering on PostgreSQL.
 - **Large key-set filtering**:
@@ -151,10 +155,10 @@ The following capabilities are **not** currently implemented and are good candid
 - **Schema migrations / diffing**: Automatic `ALTER TABLE` migration generation and versioned migration runners.
 - **Multi-connection server pools**: Connection pooling across multiple PostgreSQL/MySQL sockets (Tessera currently manages one connection + statement pool per `Database<Driver>` instance).
 - **Non-blocking / C++20 coroutine I/O**: Async socket drivers (`libpq` async mode, io_uring/ASIO integration).
-- **Additional SQL clauses**: `HAVING`, `DISTINCT` on full-row queries, `RIGHT JOIN` / `FULL OUTER JOIN`, window functions (`OVER (...)`), subqueries / CTE builder DSL, and multi-table (3+) fluent join chains.
+- **Additional SQL clauses**: `HAVING`, `DISTINCT` on full-row queries, `RIGHT JOIN` / `FULL OUTER JOIN`, window functions (`OVER (...)`), subqueries / CTE builder DSL, and aliased self-joins.
 - **Engine-specific extensions**: SQLite FTS5 full-text search helpers, JSON1/JSONB path operators, PostgreSQL `COPY` bulk ingestion, and MySQL multi-row `VALUES (...), (...)` bulk insert syntax.
 - **Additional drivers**: DuckDB, ODBC, Microsoft SQL Server (TDS), or Oracle backends.
-- **Relation graph loading**: Automatic eager/lazy foreign-key object graph hydration (currently handled explicitly via `Join` / `LeftJoin` DTOs).
+- **Full ORM object-graph hydration & cascading graph writes**: Embedded `HasMany`/`BelongsTo` wrappers on domain structs, many-to-many join-table hydration, and transactional parent+child `WriteGraph` helpers (Tessera intentionally keeps domain structs pure value types and provides explicit `FindRelated`/`Preload` + multi-table joins instead).
 
 ---
 

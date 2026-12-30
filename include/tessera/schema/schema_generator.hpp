@@ -109,6 +109,15 @@ namespace tessera::detail
                     {
                         keyedCols.emplace_back(ColumnName<T>(constraint.member));
                     }
+                    else if constexpr (IsCompositeForeignKeyConstraint<C>::value)
+                    {
+                        std::apply(
+                            [&](auto... member)
+                            {
+                                (keyedCols.emplace_back(ColumnName<T>(member)), ...);
+                            },
+                            constraint.members);
+                    }
                 });
             }
 
@@ -185,6 +194,28 @@ namespace tessera::detail
                         Dialect::AppendQuotedIdentifier(sql, TableTraits<RefClass>::name);
                         sql.append(" (");
                         Dialect::AppendQuotedIdentifier(sql, ColumnName<RefClass>(constraint.ref_member));
+                        sql.push_back(')');
+                        if (constraint.on_delete != ReferentialAction::NoAction)
+                        {
+                            sql.append(" ON DELETE ");
+                            sql.append(Dialect::ReferentialActionSql(constraint.on_delete));
+                        }
+                        if (constraint.on_update != ReferentialAction::NoAction)
+                        {
+                            sql.append(" ON UPDATE ");
+                            sql.append(Dialect::ReferentialActionSql(constraint.on_update));
+                        }
+                    }
+                    else if constexpr (IsCompositeForeignKeyConstraint<C>::value)
+                    {
+                        using RefClass = typename C::ref_class_type;
+                        static_assert(is_table_v<RefClass>, "Foreign key target must be registered with TESSERA_TABLE");
+                        sql.append(", FOREIGN KEY (");
+                        AppendMembersFor<T>(sql, constraint.members);
+                        sql.append(") REFERENCES ");
+                        Dialect::AppendQuotedIdentifier(sql, TableTraits<RefClass>::name);
+                        sql.append(" (");
+                        AppendMembersFor<RefClass>(sql, constraint.ref_members);
                         sql.push_back(')');
                         if (constraint.on_delete != ReferentialAction::NoAction)
                         {
@@ -312,6 +343,51 @@ namespace tessera::detail
             return result;
         }
 
+        static std::vector<ForeignKeyInfo> ExpectedForeignKeys()
+        {
+            std::vector<ForeignKeyInfo> result;
+            if constexpr (has_table_constraints_v<T>)
+            {
+                ForEach(TableConstraints<T>::constraints, [&](const auto &constraint)
+                {
+                    using C = std::decay_t<decltype(constraint)>;
+                    if constexpr (IsForeignKeyConstraint<C>::value)
+                    {
+                        using RefClass = typename C::ref_class_type;
+                        ForeignKeyInfo info;
+                        info.columns.emplace_back(ColumnName<T>(constraint.member));
+                        info.referencedTable = TableTraits<RefClass>::name;
+                        info.referencedColumns.emplace_back(ColumnName<RefClass>(constraint.ref_member));
+                        info.onDelete = constraint.on_delete;
+                        info.onUpdate = constraint.on_update;
+                        result.push_back(std::move(info));
+                    }
+                    else if constexpr (IsCompositeForeignKeyConstraint<C>::value)
+                    {
+                        using RefClass = typename C::ref_class_type;
+                        ForeignKeyInfo info;
+                        std::apply(
+                            [&](auto... member)
+                            {
+                                (info.columns.emplace_back(ColumnName<T>(member)), ...);
+                            },
+                            constraint.members);
+                        info.referencedTable = TableTraits<RefClass>::name;
+                        std::apply(
+                            [&](auto... refMember)
+                            {
+                                (info.referencedColumns.emplace_back(ColumnName<RefClass>(refMember)), ...);
+                            },
+                            constraint.ref_members);
+                        info.onDelete = constraint.on_delete;
+                        info.onUpdate = constraint.on_update;
+                        result.push_back(std::move(info));
+                    }
+                });
+            }
+            return result;
+        }
+
     private:
         template <typename OwnerTable, typename Member>
         static const char *ColumnName(Member member)
@@ -321,8 +397,8 @@ namespace tessera::detail
             return found;
         }
 
-        template <typename Tuple>
-        static void AppendMembers(std::string &sql, const Tuple &members)
+        template <typename OwnerTable, typename Tuple>
+        static void AppendMembersFor(std::string &sql, const Tuple &members)
         {
             bool first = true;
             std::apply(
@@ -335,7 +411,7 @@ namespace tessera::detail
                             sql.append(", ");
                         }
                         first = false;
-                        Dialect::AppendQuotedIdentifier(sql, ColumnName<T>(m));
+                        Dialect::AppendQuotedIdentifier(sql, ColumnName<OwnerTable>(m));
                     };
                     (appendOne(member), ...);
                 },
@@ -344,6 +420,12 @@ namespace tessera::detail
             {
                 throw std::invalid_argument("Table constraint requires at least one column");
             }
+        }
+
+        template <typename Tuple>
+        static void AppendMembers(std::string &sql, const Tuple &members)
+        {
+            AppendMembersFor<T>(sql, members);
         }
 
         static void AppendFlaggedColumns(std::string &sql, FieldFlags mask)
@@ -453,6 +535,47 @@ namespace tessera::detail
                         throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
                                             "Existing table '" + std::string(TableTraits<T>::name) +
                                                 "' is missing a mapped UNIQUE constraint");
+                    }
+                }
+            }
+        }
+
+        static void VerifyForeignKeys(const Driver &driver, bool strictConstraints)
+        {
+            if constexpr (!Driver::kSupportsSchemaInspection)
+            {
+                (void)driver;
+                (void)strictConstraints;
+                return;
+            }
+            else
+            {
+                if (!strictConstraints)
+                {
+                    return;
+                }
+                const auto expected = SchemaGenerator<T, Dialect>::ExpectedForeignKeys();
+                if (expected.empty())
+                {
+                    return;
+                }
+                const auto actual = driver.InspectForeignKeys(TableTraits<T>::name);
+                for (const auto &exp : expected)
+                {
+                    const auto it = std::find_if(actual.begin(), actual.end(), [&](const ForeignKeyInfo &fk)
+                    {
+                        return fk.referencedTable == exp.referencedTable &&
+                               fk.columns == exp.columns &&
+                               fk.referencedColumns == exp.referencedColumns &&
+                               fk.onDelete == exp.onDelete &&
+                               fk.onUpdate == exp.onUpdate;
+                    });
+                    if (it == actual.end())
+                    {
+                        throw DatabaseError(ErrorCategory::SchemaMismatch, 0, 0,
+                                            "Existing table '" + std::string(TableTraits<T>::name) +
+                                                "' is missing or has a mismatched FOREIGN KEY constraint referencing '" +
+                                                exp.referencedTable + "'");
                     }
                 }
             }

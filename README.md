@@ -27,7 +27,8 @@ Tessera delivers near-1.0x performance parity with hand-written C database APIs 
 - **Expressive Fluent Query Surface**:
   - CRTP predicate AST: `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, `In`, `NotIn`, `IsNull`, `IsNotNull`, `Like`, `Between`.
   - `OrderBy`, `GroupBy`, `Limit`, `Offset`, aggregates (`Count`, `CountDistinct`, `Sum`, `Avg`, `Min`, `Max`), filtered `Update(Set(...))`, `Delete`, scalar & DTO `Select(...).As<DTO>()`.
-  - `Join` (`INNER JOIN`) and `LeftJoin` (`LEFT JOIN`) with cross-table `.Where(...)`, `.OrderBy(...)`, `.Limit(...)`, `.Offset(...)`, and nullable `std::optional` DTO extraction.
+  - Variadic multi-table `From<T1>().InnerJoin<T2>().LeftJoin<T3>()`, `Join` / `LeftJoin` with compile-time `TESSERA_FOREIGN_KEY` inference (single & composite keys), cross-table `.Where(...)`, `.OrderBy(...)`, `.Limit(...)`, `.Offset(...)`, `.Count()`, `.Exists()`, and nullable `std::optional` DTO extraction.
+  - Zero-overhead relationship helpers: `FindRelated`, `FindParent`, and N+1-free batched `Preload` / `PreloadParents`.
   - Heterogeneous `UnionAll(...).OrderBy<Col>().Limit(n).Offset(m).As<std::variant<...>>()`.
   - `Upsert` / `StageUpsert` with primary key or explicit `OnConflict(...)` targets.
   - `WhereInTemp` for huge key-set lookups without hitting SQL parameter limits.

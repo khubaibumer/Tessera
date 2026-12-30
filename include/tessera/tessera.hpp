@@ -30,14 +30,16 @@
 #    include "driver/sqlite_driver.hpp"
 #endif
 
-// 4. Schema generation & cross-table sequences
+// 4. Schema generation, foreign key traits & cross-table sequences
+#include "schema/foreign_key_traits.hpp"
 #include "schema/schema_generator.hpp"
 #include "schema/shared_sequence.hpp"
 
-// 5. Expressions & query builders
+// 5. Expressions, query builders & foreign-key relations
 #include "query/expression.hpp"
 #include "query/join_builder.hpp"
 #include "query/query_builder.hpp"
+#include "query/relations.hpp"
 #include "query/union_all_builder.hpp"
 
 // 6. High-level ORM facades

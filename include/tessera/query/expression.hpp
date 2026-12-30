@@ -557,17 +557,51 @@ namespace tessera
         {
         };
 
-        /// @brief Resolves which table in a 2-table JOIN owns a member or ColumnExpr.
+        /// @brief Resolves which table in a variadic multi-table JOIN owns a member or ColumnExpr.
+        template <typename Owner, typename... Tables>
+        struct ResolveJoinedTable
+        {
+            static constexpr size_t kExactMatches = (size_t{std::is_same_v<Owner, Tables>} + ... + size_t{0});
+            static constexpr size_t kBaseMatches = (size_t{std::is_base_of_v<Owner, Tables>} + ... + size_t{0});
+            static_assert(
+                kExactMatches == 1 || (kExactMatches == 0 && kBaseMatches == 1),
+                "Join column must unambiguously identify one joined table; cast shared base members to a specific table type");
+
+            template <typename First, typename... Rest>
+            static consteval auto Pick() noexcept
+            {
+                if constexpr (kExactMatches == 1)
+                {
+                    if constexpr (std::is_same_v<Owner, First>)
+                    {
+                        return std::type_identity<First>{};
+                    }
+                    else
+                    {
+                        return Pick<Rest...>();
+                    }
+                }
+                else
+                {
+                    if constexpr (std::is_base_of_v<Owner, First>)
+                    {
+                        return std::type_identity<First>{};
+                    }
+                    else
+                    {
+                        return Pick<Rest...>();
+                    }
+                }
+            }
+
+            using type = typename decltype(Pick<Tables...>())::type;
+        };
+
+        /// @brief Backwards-compatible 2-table alias for ResolveJoinedTable.
         template <typename T1, typename T2, typename Owner>
         struct ResolveJoinTable
         {
-            static constexpr bool isLeft = std::is_same_v<Owner, T1> ||
-                                           (!std::is_same_v<Owner, T2> && std::is_base_of_v<Owner, T1>);
-            static constexpr bool isRight = std::is_same_v<Owner, T2> ||
-                                            (!std::is_same_v<Owner, T1> && std::is_base_of_v<Owner, T2>);
-            static_assert(isLeft != isRight,
-                          "Join column must unambiguously identify one table; cast shared base members to T1 or T2");
-            using type = std::conditional_t<isLeft, T1, T2>;
+            using type = typename ResolveJoinedTable<Owner, T1, T2>::type;
         };
 
         // ---------------------------------------------------------------------
@@ -669,9 +703,9 @@ namespace tessera
             }
         }
 
-        /// @brief Renders a WHERE expression over a 2-table JOIN with qualified table prefixes.
-        template <typename T1, typename T2, SqlDialect Dialect, typename Expr>
-        void AppendJoinWhereSql(const Expr &expr, SqlBuilder<Dialect> &builder)
+        /// @brief Renders a WHERE expression over a multi-table JOIN with qualified table prefixes.
+        template <typename... Tables, SqlDialect Dialect, typename Expr>
+        void AppendJoinedWhereSql(const Expr &expr, SqlBuilder<Dialect> &builder)
         {
             using E = std::decay_t<Expr>;
             if constexpr (std::is_same_v<E, EmptyExpr>)
@@ -680,29 +714,30 @@ namespace tessera
             }
             else if constexpr (requires { expr.column; expr.values; expr.is_not; })
             {
-                using ColTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.column)::class_type>::type;
+                using ColTable = typename ResolveJoinedTable<typename decltype(expr.column)::class_type, Tables...>::type;
                 AppendWhereSql<ColTable>(expr, builder, true);
             }
             else if constexpr (requires { expr.column; E::kIsNullCheck; })
             {
-                using ColTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.column)::class_type>::type;
+                using ColTable = typename ResolveJoinedTable<typename decltype(expr.column)::class_type, Tables...>::type;
                 AppendWhereSql<ColTable>(expr, builder, true);
             }
             else if constexpr (requires { expr.column; expr.low; expr.high; })
             {
-                using ColTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.column)::class_type>::type;
+                using ColTable = typename ResolveJoinedTable<typename decltype(expr.column)::class_type, Tables...>::type;
                 AppendWhereSql<ColTable>(expr, builder, true);
             }
             else if constexpr (requires { expr.left; expr.right; expr.op; })
             {
-                using LeftTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.left)::class_type>::type;
+                using LeftTable = typename ResolveJoinedTable<typename decltype(expr.left)::class_type, Tables...>::type;
                 const auto left = RebindColumn<LeftTable>(expr.left);
                 left.CheckOperation(decltype(expr.op)::kSymbol);
                 AppendColumnRef<LeftTable>(expr.left, builder, true);
                 builder.Raw(' ').Raw(decltype(expr.op)::kSymbol).Raw(' ');
                 if constexpr (is_column_expr_v<decltype(expr.right)>)
                 {
-                    using RightTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.right)::class_type>::type;
+                    using RightTable =
+                        typename ResolveJoinedTable<typename decltype(expr.right)::class_type, Tables...>::type;
                     const auto right = RebindColumn<RightTable>(expr.right);
                     left.CheckOperation("column comparison");
                     right.CheckOperation("column comparison");
@@ -716,7 +751,7 @@ namespace tessera
             else if constexpr (requires { expr.left; expr.right; })
             {
                 builder.Raw('(');
-                AppendJoinWhereSql<T1, T2>(expr.left, builder);
+                AppendJoinedWhereSql<Tables...>(expr.left, builder);
                 if constexpr (std::is_same_v<E, LogicalAndExpr<decltype(expr.left), decltype(expr.right)>>)
                 {
                     builder.Raw(" AND ");
@@ -725,15 +760,22 @@ namespace tessera
                 {
                     builder.Raw(" OR ");
                 }
-                AppendJoinWhereSql<T1, T2>(expr.right, builder);
+                AppendJoinedWhereSql<Tables...>(expr.right, builder);
                 builder.Raw(')');
             }
             else if constexpr (requires { expr.sub; })
             {
                 builder.Raw("NOT (");
-                AppendJoinWhereSql<T1, T2>(expr.sub, builder);
+                AppendJoinedWhereSql<Tables...>(expr.sub, builder);
                 builder.Raw(')');
             }
+        }
+
+        /// @brief Backwards-compatible 2-table wrapper for AppendJoinedWhereSql.
+        template <typename T1, typename T2, SqlDialect Dialect, typename Expr>
+        void AppendJoinWhereSql(const Expr &expr, SqlBuilder<Dialect> &builder)
+        {
+            AppendJoinedWhereSql<T1, T2>(expr, builder);
         }
 
         template <typename Table = void, ParameterBinder Binder, typename Expr>
@@ -789,8 +831,9 @@ namespace tessera
             }
         }
 
-        template <typename T1, typename T2, ParameterBinder Binder, typename Expr>
-        void BindJoinWhereParams(const Expr &expr, Binder &binder, int &bindIndex)
+        /// @brief Binds parameters of a WHERE expression over a multi-table JOIN.
+        template <typename... Tables, ParameterBinder Binder, typename Expr>
+        void BindJoinedWhereParams(const Expr &expr, Binder &binder, int &bindIndex)
         {
             using E = std::decay_t<Expr>;
             if constexpr (std::is_same_v<E, EmptyExpr>)
@@ -799,7 +842,7 @@ namespace tessera
             }
             else if constexpr (requires { expr.column; expr.values; expr.is_not; })
             {
-                using ColTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.column)::class_type>::type;
+                using ColTable = typename ResolveJoinedTable<typename decltype(expr.column)::class_type, Tables...>::type;
                 BindWhereParams<ColTable>(expr, binder, bindIndex);
             }
             else if constexpr (requires { expr.column; E::kIsNullCheck; })
@@ -808,12 +851,12 @@ namespace tessera
             }
             else if constexpr (requires { expr.column; expr.low; expr.high; })
             {
-                using ColTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.column)::class_type>::type;
+                using ColTable = typename ResolveJoinedTable<typename decltype(expr.column)::class_type, Tables...>::type;
                 BindWhereParams<ColTable>(expr, binder, bindIndex);
             }
             else if constexpr (requires { expr.left; expr.right; expr.op; })
             {
-                using LeftTable = typename ResolveJoinTable<T1, T2, typename decltype(expr.left)::class_type>::type;
+                using LeftTable = typename ResolveJoinedTable<typename decltype(expr.left)::class_type, Tables...>::type;
                 const auto left = RebindColumn<LeftTable>(expr.left);
                 left.CheckOperation(decltype(expr.op)::kSymbol);
                 if constexpr (!is_column_expr_v<decltype(expr.right)>)
@@ -823,13 +866,20 @@ namespace tessera
             }
             else if constexpr (requires { expr.left; expr.right; })
             {
-                BindJoinWhereParams<T1, T2>(expr.left, binder, bindIndex);
-                BindJoinWhereParams<T1, T2>(expr.right, binder, bindIndex);
+                BindJoinedWhereParams<Tables...>(expr.left, binder, bindIndex);
+                BindJoinedWhereParams<Tables...>(expr.right, binder, bindIndex);
             }
             else if constexpr (requires { expr.sub; })
             {
-                BindJoinWhereParams<T1, T2>(expr.sub, binder, bindIndex);
+                BindJoinedWhereParams<Tables...>(expr.sub, binder, bindIndex);
             }
+        }
+
+        /// @brief Backwards-compatible 2-table wrapper for BindJoinedWhereParams.
+        template <typename T1, typename T2, ParameterBinder Binder, typename Expr>
+        void BindJoinWhereParams(const Expr &expr, Binder &binder, int &bindIndex)
+        {
+            BindJoinedWhereParams<T1, T2>(expr, binder, bindIndex);
         }
     } // namespace detail
 } // namespace tessera

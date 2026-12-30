@@ -744,6 +744,38 @@ namespace tessera
             return stmt->Step() == StepResult::Row && stmt->Reader().GetInt64(0) != 0;
         }
 
+        /// @brief Inspects foreign key constraints declared on `tableName` via pragma_foreign_key_list.
+        [[nodiscard]] std::vector<ForeignKeyInfo> InspectForeignKeys(std::string_view tableName) const
+        {
+            EnsureOpen("InspectForeignKeys");
+            const std::string sql =
+                "SELECT id, seq, \"table\", \"from\", \"to\", on_update, on_delete "
+                "FROM pragma_foreign_key_list(?) ORDER BY id, seq;";
+
+            auto stmt = Prepare(sql);
+            stmt->Binder().BindText(1, tableName);
+
+            std::vector<ForeignKeyInfo> result;
+            int64_t currentId = -1;
+            while (stmt->Step() == StepResult::Row)
+            {
+                const auto &r = stmt->Reader();
+                const int64_t fkId = r.GetInt64(0);
+                if (result.empty() || fkId != currentId)
+                {
+                    currentId = fkId;
+                    ForeignKeyInfo info;
+                    info.referencedTable = std::string(r.GetText(2));
+                    info.onUpdate = detail::ParseReferentialAction(r.GetText(5));
+                    info.onDelete = detail::ParseReferentialAction(r.GetText(6));
+                    result.push_back(std::move(info));
+                }
+                result.back().columns.emplace_back(r.GetText(3));
+                result.back().referencedColumns.emplace_back(r.IsNull(4) ? std::string{} : std::string(r.GetText(4)));
+            }
+            return result;
+        }
+
         // ---------------------------------------------------------------------
         // SQLite-specific maintenance & diagnostics (accessed via db.Backend())
         // ---------------------------------------------------------------------

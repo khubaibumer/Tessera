@@ -764,6 +764,48 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
+        /// @brief Inspects foreign key constraints declared on `tableName` via INFORMATION_SCHEMA.
+        [[nodiscard]] std::vector<ForeignKeyInfo> InspectForeignKeys(std::string_view tableName) const
+        {
+            EnsureOpen("InspectForeignKeys");
+            const std::string sql =
+                "SELECT kcu.CONSTRAINT_NAME, kcu.REFERENCED_TABLE_NAME, "
+                "       rc.DELETE_RULE, rc.UPDATE_RULE, "
+                "       kcu.COLUMN_NAME, kcu.REFERENCED_COLUMN_NAME "
+                "FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE kcu "
+                "JOIN INFORMATION_SCHEMA.REFERENTIAL_CONSTRAINTS rc "
+                "  ON rc.CONSTRAINT_SCHEMA = kcu.CONSTRAINT_SCHEMA "
+                " AND rc.CONSTRAINT_NAME = kcu.CONSTRAINT_NAME "
+                " AND rc.TABLE_NAME = kcu.TABLE_NAME "
+                "WHERE kcu.TABLE_SCHEMA = DATABASE() "
+                "  AND kcu.TABLE_NAME = ? "
+                "  AND kcu.REFERENCED_TABLE_NAME IS NOT NULL "
+                "ORDER BY kcu.CONSTRAINT_NAME, kcu.ORDINAL_POSITION;";
+
+            auto stmt = Prepare(sql);
+            stmt->Binder().BindText(1, tableName);
+
+            std::vector<ForeignKeyInfo> result;
+            std::string currentName;
+            while (stmt->Step() == StepResult::Row)
+            {
+                const auto &r = stmt->Reader();
+                const std::string name(r.GetText(0));
+                if (result.empty() || name != currentName)
+                {
+                    currentName = name;
+                    ForeignKeyInfo info;
+                    info.referencedTable = std::string(r.GetText(1));
+                    info.onDelete = detail::ParseReferentialAction(r.GetText(2));
+                    info.onUpdate = detail::ParseReferentialAction(r.GetText(3));
+                    result.push_back(std::move(info));
+                }
+                result.back().columns.emplace_back(r.GetText(4));
+                result.back().referencedColumns.emplace_back(r.GetText(5));
+            }
+            return result;
+        }
+
         /// @brief Returns the raw libmysqlclient MYSQL connection handle.
         [[nodiscard]] MYSQL *RawHandle() const noexcept { return conn_; }
         /// @brief Returns the MySQL connection URI used to open this driver.

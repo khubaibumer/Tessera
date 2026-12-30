@@ -98,5 +98,45 @@ namespace tessera
             }
             return "NO ACTION";
         }
+
+        /// @brief Case-insensitive parser converting a backend SQL action string to ReferentialAction.
+        [[nodiscard]] inline ReferentialAction ParseReferentialAction(std::string_view action) noexcept
+        {
+            auto eq = [](std::string_view a, std::string_view b) noexcept
+            {
+                if (a.size() != b.size())
+                {
+                    return false;
+                }
+                for (size_t i = 0; i < a.size(); ++i)
+                {
+                    const char ca = (a[i] >= 'a' && a[i] <= 'z') ? static_cast<char>(a[i] - 'a' + 'A') : a[i];
+                    const char cb = (b[i] >= 'a' && b[i] <= 'z') ? static_cast<char>(b[i] - 'a' + 'A') : b[i];
+                    if (ca != cb)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            if (eq(action, "CASCADE") || eq(action, "c"))
+            {
+                return ReferentialAction::Cascade;
+            }
+            if (eq(action, "RESTRICT") || eq(action, "r"))
+            {
+                return ReferentialAction::Restrict;
+            }
+            if (eq(action, "SET NULL") || eq(action, "n"))
+            {
+                return ReferentialAction::SetNull;
+            }
+            if (eq(action, "SET DEFAULT") || eq(action, "d"))
+            {
+                return ReferentialAction::SetDefault;
+            }
+            return ReferentialAction::NoAction;
+        }
     } // namespace detail
 } // namespace tessera

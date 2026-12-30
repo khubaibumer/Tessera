@@ -95,14 +95,54 @@ namespace tessera
         SetDefault  ///< SQL SET DEFAULT.
     };
 
-    /// @brief Declarative foreign key constraint descriptor.
+    /// @brief Declarative single-column foreign key constraint descriptor.
     template <typename Class, typename Type, typename RefClass, typename RefType>
     struct ForeignKeyConstraint
     {
+        /// @brief Child table type declaring the foreign key.
+        using class_type = Class;
+        /// @brief Parent table type referenced by the foreign key.
+        using ref_class_type = RefClass;
         /// @brief Referencing member pointer on the child table.
         Type Class::*member;
         /// @brief Referenced member pointer on the parent table.
         RefType RefClass::*ref_member;
+        /// @brief Referential action executed when a referenced parent row is deleted.
+        ReferentialAction on_delete = ReferentialAction::NoAction;
+        /// @brief Referential action executed when a referenced parent key is updated.
+        ReferentialAction on_update = ReferentialAction::NoAction;
+    };
+
+    /// @brief Ordered list of member pointers from one table used to declare composite foreign keys.
+    template <typename Class, typename... Types>
+    struct FkColumnList
+    {
+        /// @brief Table type owning all member pointers in this list.
+        using class_type = Class;
+        /// @brief Tuple of member pointers in key order.
+        std::tuple<Types Class::*...> members;
+    };
+
+    /// @brief Groups two or more member pointers for a composite TESSERA_FOREIGN_KEY declaration.
+    template <typename Class, typename... Types>
+    [[nodiscard]] constexpr auto FkColumns(Types Class::*...members) noexcept
+    {
+        static_assert(sizeof...(Types) > 0, "FkColumns requires at least one member pointer");
+        return FkColumnList<Class, Types...>{std::make_tuple(members...)};
+    }
+
+    /// @brief Declarative composite (multi-column) foreign key constraint descriptor.
+    template <typename Class, typename RefClass, typename ChildTuple, typename ParentTuple>
+    struct CompositeForeignKeyConstraint
+    {
+        /// @brief Child table type declaring the composite foreign key.
+        using class_type = Class;
+        /// @brief Parent table type referenced by the composite foreign key.
+        using ref_class_type = RefClass;
+        /// @brief Tuple of referencing member pointers on the child table in key order.
+        ChildTuple members;
+        /// @brief Tuple of referenced member pointers on the parent table in key order.
+        ParentTuple ref_members;
         /// @brief Referential action executed when a referenced parent row is deleted.
         ReferentialAction on_delete = ReferentialAction::NoAction;
         /// @brief Referential action executed when a referenced parent key is updated.
@@ -142,6 +182,44 @@ namespace tessera
         struct IsForeignKeyConstraint<ForeignKeyConstraint<Class, Type, RefClass, RefType>> : std::true_type
         {
         };
+
+        template <typename T>
+        struct IsCompositeForeignKeyConstraint : std::false_type
+        {
+        };
+
+        template <typename Class, typename RefClass, typename ChildTuple, typename ParentTuple>
+        struct IsCompositeForeignKeyConstraint<CompositeForeignKeyConstraint<Class, RefClass, ChildTuple, ParentTuple>>
+            : std::true_type
+        {
+        };
+
+        template <typename T>
+        inline constexpr bool is_any_foreign_key_v =
+            IsForeignKeyConstraint<std::decay_t<T>>::value ||
+            IsCompositeForeignKeyConstraint<std::decay_t<T>>::value;
+
+        /// @brief Compile-time compatibility check between a foreign key column type and its referenced column type.
+        template <typename ChildType, typename ParentType>
+        consteval bool AreForeignKeyTypesCompatible() noexcept
+        {
+            using C = std::decay_t<UnwrapOptionalT<ChildType>>;
+            using P = std::decay_t<UnwrapOptionalT<ParentType>>;
+            if constexpr (std::is_same_v<C, P>)
+            {
+                return true;
+            }
+            else if constexpr (std::is_integral_v<C> && std::is_integral_v<P> &&
+                               !std::is_same_v<C, bool> && !std::is_same_v<P, bool> &&
+                               std::is_signed_v<C> == std::is_signed_v<P>)
+            {
+                return true;
+            }
+            else
+            {
+                return false;
+            }
+        }
 
         template <typename Table, typename Class, typename Type, typename CodecType>
         constexpr auto RebindField(const FieldMeta<Class, Type, CodecType> &field)
@@ -233,7 +311,27 @@ namespace tessera
                                                 ReferentialAction on_delete = ReferentialAction::NoAction,
                                                 ReferentialAction on_update = ReferentialAction::NoAction)
         {
+            static_assert(AreForeignKeyTypesCompatible<Type, RefType>(),
+                          "Foreign key column type is incompatible with referenced parent column type");
             return ForeignKeyConstraint<Class, Type, RefClass, RefType>{member, ref_member, on_delete, on_update};
+        }
+
+        template <typename Class, typename... ChildTypes, typename RefClass, typename... ParentTypes>
+        constexpr auto MakeForeignKeyConstraint(FkColumnList<Class, ChildTypes...> childCols,
+                                                FkColumnList<RefClass, ParentTypes...> parentCols,
+                                                ReferentialAction on_delete = ReferentialAction::NoAction,
+                                                ReferentialAction on_update = ReferentialAction::NoAction)
+        {
+            static_assert(sizeof...(ChildTypes) > 0, "Composite foreign key requires at least one column");
+            static_assert(sizeof...(ChildTypes) == sizeof...(ParentTypes),
+                          "Composite foreign key column count must match referenced column count");
+            static_assert((AreForeignKeyTypesCompatible<ChildTypes, ParentTypes>() && ...),
+                          "Composite foreign key column types must be compatible with referenced parent column types");
+            return CompositeForeignKeyConstraint<Class,
+                                                 RefClass,
+                                                 std::tuple<ChildTypes Class::*...>,
+                                                 std::tuple<ParentTypes RefClass::*...>>{
+                childCols.members, parentCols.members, on_delete, on_update};
         }
 
         /// @brief Finds the mapped FieldMeta for a member pointer on Table and invokes visitor(field).

@@ -379,6 +379,9 @@ namespace tessera
             return true;
         }
 
+        /// @brief Returns an empty foreign-key list (schema inspection disabled on MockDriver).
+        [[nodiscard]] std::vector<ForeignKeyInfo> InspectForeignKeys(std::string_view) const { return {}; }
+
         /// @brief Returns the chronological list of recorded SQL executions.
         [[nodiscard]] const std::vector<MockExecutionRecord> &History() const noexcept { return state_.history; }
         /// @brief Clears recorded SQL execution history.

@@ -6,6 +6,7 @@
 
 #include "../query/join_builder.hpp"
 #include "../query/query_builder.hpp"
+#include "../query/relations.hpp"
 #include "../query/union_all_builder.hpp"
 #include "database.hpp"
 #include "table.hpp"
@@ -219,10 +220,20 @@ namespace tessera
             return ReadOnlyTable<T, Driver>(*this);
         }
 
+        /// @brief Starts a variadic multi-table join chain rooted at mapped table T1.
+        using Base::From;
         /// @brief Starts an INNER JOIN between two mapped tables.
         using Base::Join;
         /// @brief Starts a LEFT JOIN between two mapped tables.
         using Base::LeftJoin;
+        /// @brief Finds all Child rows referencing a Parent via foreign key metadata.
+        using Base::FindRelated;
+        /// @brief Finds the Parent row referenced by a Child via foreign key metadata.
+        using Base::FindParent;
+        /// @brief Batch-loads related Child rows for a vector of Parents without N+1 queries.
+        using Base::Preload;
+        /// @brief Batch-loads referenced Parent rows for a vector of Children without N+1 queries.
+        using Base::PreloadParents;
         /// @brief Combines two or more Select projections into a heterogeneous variant stream.
         using Base::UnionAll;
 

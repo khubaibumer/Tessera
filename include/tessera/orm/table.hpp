@@ -570,6 +570,20 @@ namespace tessera
             return db_.template LeftJoin<T, T2>(m1, m2);
         }
 
+        /// @brief Starts an INNER JOIN with mapped table T2 inferring the ON clause from TESSERA_FOREIGN_KEY.
+        template <MappedTable T2>
+        [[nodiscard]] auto InnerJoin()
+        {
+            return db_.template Join<T, T2>();
+        }
+
+        /// @brief Starts a LEFT JOIN with mapped table T2 inferring the ON clause from TESSERA_FOREIGN_KEY.
+        template <MappedTable T2>
+        [[nodiscard]] auto LeftJoin()
+        {
+            return db_.template LeftJoin<T, T2>();
+        }
+
         /// @brief Filters rows against a large set of keys via a connection-local temp table + INNER JOIN,
         ///        avoiding SQL parameter-count limits (e.g. SQLITE_MAX_VARIABLE_NUMBER).
         template <typename Class, typename MemberType, typename Value>
