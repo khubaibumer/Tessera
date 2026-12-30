@@ -33,6 +33,7 @@ namespace tessera
     template <typename Class, typename... MemberTypes>
     struct ConflictTarget
     {
+        /// @brief Tuple of member pointers identifying the unique conflict key columns.
         std::tuple<MemberTypes Class::*...> members;
     };
 
@@ -48,34 +49,44 @@ namespace tessera
     class Table
     {
     public:
+        /// @brief Mapped C++ row type.
         using row_type = T;
+        /// @brief Concrete storage driver policy type.
         using driver_type = Driver;
+        /// @brief SQL dialect policy associated with Driver.
         using dialect_type = typename Driver::dialect_type;
 
+        /// @brief Constructs a table handle bound to db's main or temp schema.
         explicit Table(Database<Driver> &db, bool isTemp = false) noexcept
             : db_(db)
             , isTemp_(isTemp)
         {
         }
 
+        /// @brief Returns a reference to the owning Database.
         [[nodiscard]] Database<Driver> &DatabaseRef() const noexcept { return db_; }
+        /// @brief Returns true when this handle targets the temporary table schema.
         [[nodiscard]] bool IsTemp() const noexcept { return isTemp_; }
 
         // ---------------------------------------------------------------------
         // Asynchronous Fire-and-Forget Writes
         // ---------------------------------------------------------------------
 
+        /// @brief Enqueues a single row for asynchronous background insertion.
         void InsertAsync(T item)
         {
             db_.template InsertAsync<T>(std::move(item), isTemp_);
         }
 
+        /// @brief Enqueues a batch of rows for asynchronous background insertion.
         void InsertAsync(std::vector<T> items)
         {
             db_.template InsertAsync<T>(std::move(items), isTemp_);
         }
 
+        /// @brief Blocks until all queued asynchronous writes on the database have committed.
         void FlushAsync() const { db_.FlushAsync(); }
+        /// @brief Returns the count of pending asynchronous write tasks.
         [[nodiscard]] size_t PendingAsyncCount() const { return db_.PendingAsyncCount(); }
 
         // ---------------------------------------------------------------------
@@ -155,44 +166,52 @@ namespace tessera
         // Upsert (StageUpsert / Upsert)
         // ---------------------------------------------------------------------
 
+        /// @brief Stages an UPSERT using the table's primary key without starting a transaction.
         bool StageUpsert(const T &item)
         {
             return StageUpsertWithColumns(item, PrimaryKeyColumns());
         }
 
+        /// @brief Stages a shared-sequence UPSERT on the primary key and writes back the persisted key.
         bool StageUpsert(T &item) requires(has_shared_sequence_v<T>)
         {
             return StageUpsertWithColumns(item, PrimaryKeyColumns());
         }
 
+        /// @brief Stages an UPSERT against an explicit UNIQUE conflict target without starting a transaction.
         template <typename... MemberTypes>
         bool StageUpsert(const T &item, const ConflictTarget<T, MemberTypes...> &target)
         {
             return StageUpsertWithColumns(item, ResolveConflictColumns(target));
         }
 
+        /// @brief Stages a shared-sequence UPSERT against an explicit conflict target and writes back the persisted key.
         template <typename... MemberTypes>
         bool StageUpsert(T &item, const ConflictTarget<T, MemberTypes...> &target) requires(has_shared_sequence_v<T>)
         {
             return StageUpsertWithColumns(item, ResolveConflictColumns(target));
         }
 
+        /// @brief Stages a batch of primary-key UPSERTs without starting a transaction.
         bool StageUpsert(const std::vector<T> &items)
         {
             return StageUpsertBatch(items, PrimaryKeyColumns());
         }
 
+        /// @brief Stages a mutable batch of shared-sequence UPSERTs and writes back every persisted key.
         bool StageUpsert(std::vector<T> &items) requires(has_shared_sequence_v<T>)
         {
             return StageUpsertBatch(items, PrimaryKeyColumns());
         }
 
+        /// @brief Stages a batch of UPSERTs against an explicit conflict target without starting a transaction.
         template <typename... MemberTypes>
         bool StageUpsert(const std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
         {
             return StageUpsertBatch(items, ResolveConflictColumns(target));
         }
 
+        /// @brief Stages a mutable batch of shared-sequence UPSERTs against an explicit conflict target.
         template <typename... MemberTypes>
         bool StageUpsert(std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
             requires(has_shared_sequence_v<T>)
@@ -200,6 +219,7 @@ namespace tessera
             return StageUpsertBatch(items, ResolveConflictColumns(target));
         }
 
+        /// @brief Executes a primary-key UPSERT inside an immediate transaction.
         bool Upsert(const T &item)
         {
             Transaction<Driver> tx(db_);
@@ -208,6 +228,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes a shared-sequence primary-key UPSERT in a transaction and writes back the persisted key.
         bool Upsert(T &item) requires(has_shared_sequence_v<T>)
         {
             Transaction<Driver> tx(db_);
@@ -216,6 +237,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes an UPSERT against an explicit UNIQUE conflict target in an immediate transaction.
         template <typename... MemberTypes>
         bool Upsert(const T &item, const ConflictTarget<T, MemberTypes...> &target)
         {
@@ -225,6 +247,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes a shared-sequence UPSERT against an explicit conflict target and writes back the persisted key.
         template <typename... MemberTypes>
         bool Upsert(T &item, const ConflictTarget<T, MemberTypes...> &target) requires(has_shared_sequence_v<T>)
         {
@@ -234,6 +257,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes a batch of primary-key UPSERTs atomically in one transaction.
         bool Upsert(const std::vector<T> &items)
         {
             Transaction<Driver> tx(db_);
@@ -242,6 +266,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes a mutable batch of shared-sequence UPSERTs atomically and writes back persisted keys.
         bool Upsert(std::vector<T> &items) requires(has_shared_sequence_v<T>)
         {
             Transaction<Driver> tx(db_);
@@ -250,6 +275,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes a batch of UPSERTs against an explicit conflict target atomically in one transaction.
         template <typename... MemberTypes>
         bool Upsert(const std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
         {
@@ -259,6 +285,7 @@ namespace tessera
             return changed;
         }
 
+        /// @brief Executes a mutable batch of shared-sequence UPSERTs against an explicit conflict target.
         template <typename... MemberTypes>
         bool Upsert(std::vector<T> &items, const ConflictTarget<T, MemberTypes...> &target)
             requires(has_shared_sequence_v<T>)
@@ -327,6 +354,7 @@ namespace tessera
             return db_.AffectedRows() != 0;
         }
 
+        /// @brief Alias for Remove(item).
         bool Delete(const T &item) { return Remove(item); }
 
         /// @brief Deletes all rows in the table.
@@ -343,6 +371,7 @@ namespace tessera
         // Point Lookups & Whole-Table Reads
         // ---------------------------------------------------------------------
 
+        /// @brief Looks up a single row by its single primary key value.
         template <typename KeyType>
         [[nodiscard]] std::optional<T> FindById(const KeyType &id)
         {
@@ -350,6 +379,7 @@ namespace tessera
             return FindByKey(id);
         }
 
+        /// @brief Looks up a single row by single or composite primary key values in declaration order.
         template <typename... Keys>
         [[nodiscard]] std::optional<T> FindByKey(const Keys &...keys)
         {
@@ -370,6 +400,7 @@ namespace tessera
             return ExtractRow(stmt.Reader());
         }
 
+        /// @brief Materializes and returns all rows in the table.
         [[nodiscard]] std::vector<T> All()
         {
             auto lock = db_.LockRead();
@@ -383,6 +414,7 @@ namespace tessera
             return rows;
         }
 
+        /// @brief Returns the first row in the table, or std::nullopt when empty.
         [[nodiscard]] std::optional<T> First()
         {
             auto lock = db_.LockRead();
@@ -395,6 +427,7 @@ namespace tessera
             return ExtractRow(stmt.Reader());
         }
 
+        /// @brief Returns the total number of rows in the table.
         [[nodiscard]] int64_t Count()
         {
             auto lock = db_.LockRead();
@@ -411,12 +444,14 @@ namespace tessera
         // Fluent Query, Aggregate, Projection, Join & WhereInTemp Surface
         // ---------------------------------------------------------------------
 
+        /// @brief Starts a filtered query with the supplied predicate expression.
         template <typename Expr>
         [[nodiscard]] auto Where(Expr expr)
         {
             return detail::QueryBuilder<T, Expr, Driver>(db_, std::move(expr), isTemp_);
         }
 
+        /// @brief Builds a ColumnExpr bound to T (including inherited base-class members).
         template <typename Class, typename MemberType>
         [[nodiscard]] constexpr auto Column(MemberType Class::*member) const noexcept
         {
@@ -425,94 +460,110 @@ namespace tessera
             return ColumnExpr<T, MemberType>(static_cast<MemberType T::*>(member));
         }
 
+        /// @brief Shorthand alias for Column(member).
         template <typename Class, typename MemberType>
         [[nodiscard]] constexpr auto Col(MemberType Class::*member) const noexcept
         {
             return Column(member);
         }
 
+        /// @brief Creates a filtered UPDATE SetExpr bound to T (including inherited members).
         template <typename Class, typename MemberType, typename Value>
         [[nodiscard]] auto Set(MemberType Class::*member, Value &&value) const
         {
             return tessera::Set(Column(member), std::forward<Value>(value));
         }
 
+        /// @brief Starts an ordered query sorted by the given column.
         template <typename Class, typename MemberType>
         [[nodiscard]] auto OrderBy(MemberType Class::*member, SortOrder direction = SortOrder::Ascending)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).OrderBy(member, direction);
         }
 
+        /// @brief Starts an ordered query sorted by the given column using a boolean descending flag.
         template <typename Class, typename MemberType>
         [[nodiscard]] auto OrderBy(MemberType Class::*member, bool descending)
         {
             return OrderBy(member, descending ? SortOrder::Descending : SortOrder::Ascending);
         }
 
+        /// @brief Starts a grouped query grouped by the given column.
         template <typename Class, typename MemberType>
         [[nodiscard]] auto GroupBy(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).GroupBy(member);
         }
 
+        /// @brief Starts a row-limited query.
         [[nodiscard]] auto Limit(size_t limit)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Limit(limit);
         }
 
+        /// @brief Starts an offset query skipping the first `offset` rows.
         [[nodiscard]] auto Offset(size_t offset)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Offset(offset);
         }
 
+        /// @brief Starts a column or aggregate SELECT projection over all rows.
         template <typename... Selected>
         [[nodiscard]] auto Select(Selected... selected)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Select(selected...);
         }
 
+        /// @brief Counts non-NULL values of a specific column across the table.
         template <typename Class, typename MemberType>
         [[nodiscard]] std::optional<int64_t> Count(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Count(member);
         }
 
+        /// @brief Counts distinct non-NULL values of a specific column across the table.
         template <typename Class, typename MemberType>
         [[nodiscard]] std::optional<int64_t> CountDistinct(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).CountDistinct(member);
         }
 
+        /// @brief Computes the SUM of a numeric column across the table.
         template <typename Class, typename MemberType>
         [[nodiscard]] auto Sum(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Sum(member);
         }
 
+        /// @brief Computes the AVG of a numeric column across the table.
         template <typename Class, typename MemberType>
         [[nodiscard]] std::optional<double> Avg(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Avg(member);
         }
 
+        /// @brief Computes the MIN value of a column across the table.
         template <typename Class, typename MemberType>
         [[nodiscard]] auto Min(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Min(member);
         }
 
+        /// @brief Computes the MAX value of a column across the table.
         template <typename Class, typename MemberType>
         [[nodiscard]] auto Max(MemberType Class::*member)
         {
             return detail::QueryBuilder<T, EmptyExpr, Driver>(db_, EmptyExpr{}, isTemp_).Max(member);
         }
 
+        /// @brief Starts an INNER JOIN with mapped table T2 on key columns m1 and m2.
         template <MappedTable T2, typename M1, typename M2>
         [[nodiscard]] auto InnerJoin(M1 T::*m1, M2 T2::*m2)
         {
             return db_.template Join<T, T2>(m1, m2);
         }
 
+        /// @brief Starts a LEFT JOIN with mapped table T2 on key columns m1 and m2.
         template <MappedTable T2, typename M1, typename M2>
         [[nodiscard]] auto LeftJoin(M1 T::*m1, M2 T2::*m2)
         {

@@ -80,13 +80,18 @@ namespace tessera
     class PostgresBinder
     {
     public:
+        /// @brief Encoded parameter slot bound to a PostgreSQL prepared statement.
         struct Slot
         {
+            /// @brief True when SQL NULL is bound for this slot.
             bool isNull = true;
+            /// @brief True when `data` holds raw binary bytes (BYTEA format = 1).
             bool isBinary = false;
+            /// @brief Encoded parameter text or raw binary payload.
             std::string data;
         };
 
+        /// @brief Binds SQL NULL at 1-based parameter index.
         void BindNull(int index)
         {
             auto &s = At(index);
@@ -95,6 +100,7 @@ namespace tessera
             s.data.clear();
         }
 
+        /// @brief Binds a boolean as PostgreSQL text `"true"` / `"false"`.
         void BindBool(int index, bool value)
         {
             auto &s = At(index);
@@ -103,6 +109,7 @@ namespace tessera
             s.data = value ? "true" : "false";
         }
 
+        /// @brief Binds a signed 64-bit integer.
         void BindInt64(int index, int64_t value)
         {
             auto &s = At(index);
@@ -113,6 +120,7 @@ namespace tessera
             s.data.assign(buf, res.ptr);
         }
 
+        /// @brief Binds a double-precision floating-point value.
         void BindDouble(int index, double value)
         {
             auto &s = At(index);
@@ -124,6 +132,7 @@ namespace tessera
             s.data.assign(buf, res.ptr);
         }
 
+        /// @brief Binds a UTF-8 string parameter.
         void BindText(int index, std::string_view value)
         {
             auto &s = At(index);
@@ -132,16 +141,18 @@ namespace tessera
             s.data.assign(value.data(), value.size());
         }
 
+        /// @brief Binds raw binary bytes in PostgreSQL binary BYTEA wire format.
         void BindBlob(int index, BlobView value)
         {
-            // Transmit BYTEA parameters directly in binary format (paramFormat = 1) with zero hex overhead.
             auto &s = At(index);
             s.isNull = false;
             s.isBinary = true;
             s.data.assign(reinterpret_cast<const char *>(value.data()), value.size());
         }
 
+        /// @brief Clears all bound parameter slots.
         void Clear() noexcept { slots_.clear(); }
+        /// @brief Returns the vector of bound parameter slots.
         [[nodiscard]] const std::vector<Slot> &Slots() const noexcept { return slots_; }
 
     private:
@@ -162,8 +173,10 @@ namespace tessera
     class PostgresReader
     {
     public:
+        /// @brief Constructs an unbound PostgresReader.
         PostgresReader() = default;
 
+        /// @brief Positions this reader on `rowIndex` of `res`.
         void BindResult(const PGresult *res, int rowIndex) noexcept
         {
             result_ = res;
@@ -171,11 +184,13 @@ namespace tessera
             decodedBlobs_.clear();
         }
 
+        /// @brief Returns true when column `col` is SQL NULL.
         [[nodiscard]] bool IsNull(int col) const noexcept
         {
             return !result_ || PQgetisnull(result_, row_, col) != 0;
         }
 
+        /// @brief Maps the PostgreSQL column OID to WireValueKind.
         [[nodiscard]] WireValueKind ColumnKind(int col) const noexcept
         {
             if (IsNull(col))
@@ -201,21 +216,25 @@ namespace tessera
             }
         }
 
+        /// @brief Reads column `col` as a boolean.
         [[nodiscard]] bool GetBool(int col) const
         {
             return detail::ParsePostgresBool(GetText(col));
         }
 
+        /// @brief Reads column `col` as a signed 64-bit integer.
         [[nodiscard]] int64_t GetInt64(int col) const
         {
             return detail::ParsePostgresInt64(GetText(col));
         }
 
+        /// @brief Reads column `col` as a double.
         [[nodiscard]] double GetDouble(int col) const
         {
             return detail::ParsePostgresDouble(GetText(col));
         }
 
+        /// @brief Returns a non-owning string view over column `col`.
         [[nodiscard]] std::string_view GetText(int col) const noexcept
         {
             if (!result_ || PQgetisnull(result_, row_, col) != 0)
@@ -227,6 +246,7 @@ namespace tessera
             return val && len > 0 ? std::string_view(val, static_cast<size_t>(len)) : std::string_view{};
         }
 
+        /// @brief Returns a byte span over BYTEA column `col` (decoding hex format when needed).
         [[nodiscard]] BlobView GetBlob(int col) const
         {
             if (!result_ || PQgetisnull(result_, row_, col) != 0)
@@ -261,9 +281,12 @@ namespace tessera
     class PostgresStatement
     {
     public:
+        /// @brief Parameter binder type for this statement.
         using binder_type = PostgresBinder;
+        /// @brief Row reader type for this statement.
         using reader_type = PostgresReader;
 
+        /// @brief Wraps a server-side prepared statement named `stmtName` on `conn`.
         PostgresStatement(PGconn *conn, std::string stmtName, std::string sql, int64_t &affectedRowsOut)
             : conn_(conn)
             , stmtName_(std::move(stmtName))
@@ -272,6 +295,7 @@ namespace tessera
         {
         }
 
+        /// @brief Releases result memory and deallocates the server-side prepared statement.
         ~PostgresStatement()
         {
             result_.reset();
@@ -283,12 +307,17 @@ namespace tessera
             }
         }
 
+        /// @brief PostgresStatement is non-copyable.
         PostgresStatement(const PostgresStatement &) = delete;
+        /// @brief PostgresStatement is non-copy-assignable.
         PostgresStatement &operator=(const PostgresStatement &) = delete;
 
+        /// @brief Returns the parameter binder for this statement.
         [[nodiscard]] binder_type &Binder() noexcept { return binder_; }
+        /// @brief Returns the row reader positioned at the current row.
         [[nodiscard]] const reader_type &Reader() const noexcept { return reader_; }
 
+        /// @brief Executes the statement on first call and advances through returned rows.
         [[nodiscard]] StepResult Step()
         {
             if (!executed_)
@@ -304,6 +333,7 @@ namespace tessera
             return StepResult::Done;
         }
 
+        /// @brief Clears result state and bound parameters so the statement can be reused.
         void Reset()
         {
             result_.reset();
@@ -389,21 +419,33 @@ namespace tessera
     class PostgresDriver
     {
     public:
+        /// @brief SQL dialect policy used by PostgresDriver.
         using dialect_type = PostgresDialect;
+        /// @brief Writable connection options struct.
         using options_type = PostgresOptions;
+        /// @brief Read-only connection options struct.
         using read_only_options_type = PostgresReadOnlyOptions;
+        /// @brief Prepared statement handle type.
         using statement_type = PostgresStatement;
 
+        /// @brief True because a single libpq PGconn is not thread-safe without external locking.
         static constexpr bool kRequiresConnectionLock = true;
+        /// @brief True because PostgreSQL supports session-local temporary tables (`pg_temp`).
         static constexpr bool kSupportsTempTables = true;
+        /// @brief True because PostgreSQL supports pg_catalog schema introspection.
         static constexpr bool kSupportsSchemaInspection = true;
 
+        /// @brief Constructs an unopened PostgresDriver.
         PostgresDriver() = default;
+        /// @brief Closes the libpq connection if open.
         ~PostgresDriver() { Close(); }
 
+        /// @brief PostgresDriver is non-copyable.
         PostgresDriver(const PostgresDriver &) = delete;
+        /// @brief PostgresDriver is non-copy-assignable.
         PostgresDriver &operator=(const PostgresDriver &) = delete;
 
+        /// @brief Opens a writable PostgreSQL connection using a libpq connection string or URI.
         void Open(const std::string &uri, const PostgresOptions &options)
         {
             Close();
@@ -414,6 +456,7 @@ namespace tessera
             ApplySessionSettings(options.applicationName, options.statementTimeoutMs, options.searchPath, false);
         }
 
+        /// @brief Opens a PostgreSQL connection configured as server-side READ ONLY.
         void OpenReadOnly(const std::string &uri, const PostgresReadOnlyOptions &options)
         {
             Close();
@@ -424,6 +467,7 @@ namespace tessera
             ApplySessionSettings(options.applicationName, options.statementTimeoutMs, {}, true);
         }
 
+        /// @brief Closes the underlying libpq connection handle.
         void Close() noexcept
         {
             if (conn_)
@@ -433,13 +477,16 @@ namespace tessera
             }
         }
 
+        /// @brief Returns true when the libpq connection is open and healthy.
         [[nodiscard]] bool IsOpen() const noexcept
         {
             return conn_ != nullptr && PQstatus(conn_) == CONNECTION_OK;
         }
 
+        /// @brief Returns true when the session was opened read-only.
         [[nodiscard]] bool IsReadOnly() const noexcept { return readOnly_; }
 
+        /// @brief Returns true when a PostgreSQL transaction block is currently active.
         [[nodiscard]] bool InTransaction() const noexcept
         {
             if (!conn_)
@@ -450,6 +497,7 @@ namespace tessera
             return st == PQTRANS_INTRANS || st == PQTRANS_INERROR;
         }
 
+        /// @brief Executes a raw SQL command via PQexec.
         void ExecuteRaw(std::string_view sql)
         {
             EnsureOpen(sql);
@@ -468,6 +516,7 @@ namespace tessera
             }
         }
 
+        /// @brief Prepares a named server-side PostgreSQL statement via PQprepare.
         [[nodiscard]] std::unique_ptr<PostgresStatement> Prepare(std::string_view sql) const
         {
             EnsureOpen(sql);
@@ -481,9 +530,12 @@ namespace tessera
             return std::make_unique<PostgresStatement>(conn_, stmtName, owned, affectedRows_);
         }
 
+        /// @brief Returns the last insert ID (PostgreSQL uses INSERT ... RETURNING directly).
         [[nodiscard]] int64_t LastInsertRowId() const noexcept { return lastInsertRowId_; }
+        /// @brief Returns the number of rows affected by the most recent prepared statement.
         [[nodiscard]] int64_t AffectedRows() const noexcept { return affectedRows_; }
 
+        /// @brief Checks whether a table exists in the active or temporary PostgreSQL schema.
         [[nodiscard]] bool TableExists(std::string_view tableName) const
         {
             EnsureOpen("TableExists");
@@ -498,6 +550,7 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
+        /// @brief Inspects column definitions for a table via pg_catalog.
         [[nodiscard]] std::vector<ColumnInfo> InspectTableColumns(std::string_view tableName, bool isTemp) const
         {
             EnsureOpen("InspectTableColumns");
@@ -538,6 +591,7 @@ namespace tessera
             return cols;
         }
 
+        /// @brief Checks whether the table has a non-partial UNIQUE index covering `columns`.
         [[nodiscard]] bool HasUniqueConstraintOn(std::string_view tableName,
                                                  const std::vector<std::string> &columns,
                                                  bool /*requireBinaryCollation*/) const
@@ -580,8 +634,9 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
-        // PostgreSQL-specific accessors via db.Backend()
+        /// @brief Returns the raw libpq PGconn handle.
         [[nodiscard]] PGconn *RawHandle() const noexcept { return conn_; }
+        /// @brief Returns the PostgreSQL connection URI used to open this driver.
         [[nodiscard]] const std::string &Uri() const noexcept { return uri_; }
 
     private:

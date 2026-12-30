@@ -21,6 +21,7 @@
 #include <variant>
 #include <vector>
 
+/// @cond INTERNAL
 namespace tessera::detail
 {
     /// @brief Archetype satisfying ParameterBinder for compile-time concept checking of TypeBinding.
@@ -419,3 +420,4 @@ namespace tessera::detail
         }
     };
 } // namespace tessera::detail
+/// @endcond

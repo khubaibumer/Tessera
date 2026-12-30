@@ -18,31 +18,31 @@ namespace tessera
     /// (e.g. Int64 -> "INTEGER" in SQLite, "BIGINT" in PostgreSQL).
     enum class SqlType
     {
-        Boolean,
-        Int8,
-        Int16,
-        Int32,
-        Int64,
-        UInt8,
-        UInt16,
-        UInt32,
-        UInt64,
-        Float32,
-        Float64,
-        Text,
-        Blob,
-        Timestamp
+        Boolean,   ///< Logical boolean column.
+        Int8,      ///< Signed 8-bit integer column.
+        Int16,     ///< Signed 16-bit integer column.
+        Int32,     ///< Signed 32-bit integer column.
+        Int64,     ///< Signed 64-bit integer column.
+        UInt8,     ///< Unsigned 8-bit integer column.
+        UInt16,    ///< Unsigned 16-bit integer column.
+        UInt32,    ///< Unsigned 32-bit integer column.
+        UInt64,    ///< Unsigned 64-bit integer column.
+        Float32,   ///< 32-bit IEEE 754 floating-point column.
+        Float64,   ///< 64-bit IEEE 754 floating-point column.
+        Text,      ///< UTF-8 character string column.
+        Blob,      ///< Raw binary byte sequence column.
+        Timestamp  ///< Timestamp column (stored as 64-bit epoch microseconds).
     };
 
     /// @brief Wire-level storage class reported by a driver for an extracted column value.
     enum class WireValueKind
     {
-        Null,
-        Boolean,
-        Integer,
-        Real,
-        Text,
-        Blob
+        Null,    ///< SQL NULL value.
+        Boolean, ///< Boolean value.
+        Integer, ///< 64-bit signed integer value.
+        Real,    ///< 64-bit floating-point value.
+        Text,    ///< UTF-8 text value.
+        Blob     ///< Binary blob value.
     };
 
     /// @brief Non-owning view over raw binary bytes.

@@ -22,10 +22,15 @@ option(TESSERA_ENABLE_MYSQL "Enable opt-in MySQL/MariaDB (libmysqlclient) driver
 option(TESSERA_BUILD_TESTS "Build Tessera test suite" ${TESSERA_IS_TOP_LEVEL})
 option(TESSERA_BUILD_BENCHMARKS "Build Tessera benchmarks" OFF)
 option(TESSERA_BUILD_EXAMPLES "Build Tessera examples" OFF)
+option(TESSERA_BUILD_DOCS "Build Tessera Doxygen API documentation" OFF)
 option(TESSERA_ENABLE_COVERAGE "Instrument tests for gcovr code coverage" OFF)
 
 if(TESSERA_ENABLE_COVERAGE)
     include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/TesseraCoverage.cmake")
+endif()
+
+if(TESSERA_BUILD_DOCS)
+    include("${CMAKE_CURRENT_SOURCE_DIR}/cmake/TesseraDocs.cmake")
 endif()
 
 add_library(Tessera INTERFACE)

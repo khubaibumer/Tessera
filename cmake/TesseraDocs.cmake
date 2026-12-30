@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: GPL-3.0-only OR LicenseRef-Tessera-Commercial
+#
+# API reference for Tessera's public headers, generated with Doxygen from inline `///` comments.
+#
+#   cmake -B build-docs -DTESSERA_BUILD_DOCS=ON -DTESSERA_BUILD_TESTS=OFF -DTESSERA_BUILD_EXAMPLES=OFF
+#   cmake --build build-docs --target tessera_docs    # -> build-docs/docs/html/index.html
+#
+# Set TESSERA_DOCS_WARN_AS_ERROR=ON to fail on any Doxygen warning (including undocumented public entities).
+
+find_package(Doxygen REQUIRED OPTIONAL_COMPONENTS dot)
+
+set(TESSERA_DOCS_WARN_AS_ERROR OFF CACHE BOOL "Fail tessera_docs on Doxygen warnings")
+
+set(DOXYGEN_PROJECT_NAME "Tessera")
+set(DOXYGEN_PROJECT_NUMBER "${PROJECT_VERSION}")
+set(DOXYGEN_PROJECT_BRIEF "Zero-overhead C++20 multi-engine SQL ORM (SQLite default, opt-in PostgreSQL & MySQL)")
+set(DOXYGEN_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs")
+set(DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/README.md")
+set(DOXYGEN_STRIP_FROM_PATH "${CMAKE_CURRENT_SOURCE_DIR}/include")
+set(DOXYGEN_STRIP_FROM_INC_PATH "${CMAKE_CURRENT_SOURCE_DIR}/include")
+set(DOXYGEN_FULL_PATH_NAMES YES)
+set(DOXYGEN_JAVADOC_AUTOBRIEF YES)
+set(DOXYGEN_EXTRACT_ALL NO)
+set(DOXYGEN_EXTRACT_STATIC YES)
+set(DOXYGEN_WARN_IF_UNDOCUMENTED YES)
+set(DOXYGEN_WARN_NO_PARAMDOC NO)
+set(DOXYGEN_EXCLUDE_SYMBOLS "tessera::detail" "tessera::detail::*")
+set(DOXYGEN_ENABLE_PREPROCESSING YES)
+set(DOXYGEN_MACRO_EXPANSION NO)
+set(DOXYGEN_PREDEFINED
+    "TESSERA_DOXYGEN=1"
+    "TESSERA_HAS_SQLITE=1"
+    "TESSERA_HAS_POSTGRES=1"
+    "TESSERA_HAS_MYSQL=1"
+)
+set(DOXYGEN_MARKDOWN_ID_STYLE GITHUB)
+set(DOXYGEN_TOC_INCLUDE_HEADINGS 3)
+set(DOXYGEN_GENERATE_TREEVIEW YES)
+set(DOXYGEN_SORT_MEMBER_DOCS NO)
+set(DOXYGEN_GENERATE_LATEX NO)
+set(DOXYGEN_QUIET YES)
+set(DOXYGEN_WARN_LOGFILE "${CMAKE_CURRENT_BINARY_DIR}/docs/doxygen-warnings.log")
+
+if(Doxygen_VERSION VERSION_GREATER_EQUAL "1.9.5")
+    set(DOXYGEN_HTML_COLORSTYLE "TOGGLE")
+endif()
+
+if(TESSERA_DOCS_WARN_AS_ERROR)
+    if(Doxygen_VERSION VERSION_GREATER_EQUAL "1.9.2")
+        set(DOXYGEN_WARN_AS_ERROR "FAIL_ON_WARNINGS")
+    else()
+        set(DOXYGEN_WARN_AS_ERROR YES)
+    endif()
+endif()
+
+if(DOXYGEN_DOT_FOUND)
+    set(DOXYGEN_HAVE_DOT YES)
+    set(DOXYGEN_CLASS_GRAPH YES)
+    set(DOXYGEN_COLLABORATION_GRAPH NO)
+    set(DOXYGEN_DOT_IMAGE_FORMAT "svg")
+endif()
+
+doxygen_add_docs(tessera_docs
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/tessera"
+    "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/best_practices.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/LICENSING.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CONTRIBUTING.md"
+    WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+    COMMENT "Generating Tessera API reference (Doxygen) -> ${CMAKE_CURRENT_BINARY_DIR}/docs/html"
+)

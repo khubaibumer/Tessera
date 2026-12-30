@@ -14,21 +14,21 @@ namespace tessera
     /// @brief Engine-agnostic classification of database errors.
     enum class ErrorCategory
     {
-        Unknown = 0,
-        ConnectionFailed,
-        Misuse,
-        ConstraintViolation,
-        Busy,
-        Locked,
-        Timeout,
-        Corruption,
-        SyntaxError,
-        SchemaMismatch,
-        TypeMismatch,
-        Overflow,
-        IoError,
-        ReadOnly,
-        TransactionError
+        Unknown = 0,         ///< Unclassified backend error.
+        ConnectionFailed,    ///< Failed to open, authenticate, or maintain a database connection.
+        Misuse,              ///< API contract violation (e.g., closed connection or invalid call order).
+        ConstraintViolation, ///< Primary key, unique, foreign key, check, or NOT NULL violation.
+        Busy,                ///< Database or resource is temporarily busy.
+        Locked,              ///< Table, row, or serialization lock contention or deadlock.
+        Timeout,             ///< Statement or connection operation exceeded its timeout.
+        Corruption,          ///< Storage corruption or internal engine fault.
+        SyntaxError,         ///< SQL syntax, invalid identifier, or unknown object error.
+        SchemaMismatch,      ///< Existing table schema does not match the C++ TESSERA_TABLE mapping.
+        TypeMismatch,        ///< Incompatible SQL wire type or malformed value during decoding.
+        Overflow,            ///< Numeric range overflow when converting between SQL and C++ types.
+        IoError,             ///< Underlying filesystem, disk-full, or operating system I/O error.
+        ReadOnly,            ///< Attempted write against a read-only connection or database.
+        TransactionError     ///< Invalid transaction state, begin/commit/rollback, or savepoint failure.
     };
 
     /// @brief Returns a short stable string name for an ErrorCategory.
@@ -76,11 +76,17 @@ namespace tessera
         {
         }
 
+        /// @brief Returns the normalized engine-agnostic error category.
         [[nodiscard]] ErrorCategory Category() const noexcept { return category_; }
+        /// @brief Returns the raw driver-native error code (e.g. SQLite result code or MySQL errno).
         [[nodiscard]] int NativeCode() const noexcept { return nativeCode_; }
+        /// @brief Returns the extended driver error code when provided by the backend (e.g. SQLite extended code).
         [[nodiscard]] int ExtendedCode() const noexcept { return extendedCode_; }
+        /// @brief Returns the human-readable error message.
         [[nodiscard]] const std::string &Message() const noexcept { return message_; }
+        /// @brief Returns the SQL statement associated with this failure, if available.
         [[nodiscard]] const std::string &Sql() const noexcept { return sql_; }
+        /// @brief Returns the 5-character ANSI SQLSTATE code when provided by the backend (e.g. PostgreSQL, MySQL).
         [[nodiscard]] const std::string &SqlState() const noexcept { return sqlState_; }
 
     private:
@@ -99,6 +105,7 @@ namespace tessera
     class CodecError : public std::runtime_error
     {
     public:
+        /// @brief Constructs a CodecError with a diagnostic description.
         explicit CodecError(const std::string &message)
             : std::runtime_error(message)
         {

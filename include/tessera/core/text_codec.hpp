@@ -91,11 +91,14 @@ namespace tessera
         }
     } // namespace detail::text_codec
 
+    /// @brief TextCodec specialization for std::monostate.
     template <>
     struct TextCodec<std::monostate>
     {
+        /// @brief Encodes std::monostate as an empty string.
         static std::string Encode(std::monostate) { return {}; }
 
+        /// @brief Decodes an empty string back into std::monostate.
         static std::monostate Decode(std::string_view text)
         {
             if (!text.empty())
@@ -106,11 +109,14 @@ namespace tessera
         }
     };
 
+    /// @brief TextCodec specialization for bool ("1" / "0").
     template <>
     struct TextCodec<bool>
     {
+        /// @brief Encodes a boolean as "1" or "0".
         static std::string Encode(bool value) { return value ? "1" : "0"; }
 
+        /// @brief Decodes "1" or "0" back into a boolean.
         static bool Decode(std::string_view text)
         {
             if (text == "1")
@@ -125,9 +131,11 @@ namespace tessera
         }
     };
 
+    /// @brief TextCodec specialization for integral types other than bool.
     template <typename T>
     struct TextCodec<T, std::enable_if_t<std::is_integral_v<T> && !std::is_same_v<T, bool>>>
     {
+        /// @brief Encodes an integral value as base-10 ASCII text.
         static std::string Encode(T value)
         {
             char buffer[std::numeric_limits<T>::digits10 + 4]{};
@@ -139,6 +147,7 @@ namespace tessera
             return std::string(buffer, res.ptr);
         }
 
+        /// @brief Decodes base-10 ASCII text into an integral value.
         static T Decode(std::string_view text)
         {
             T value{};
@@ -151,9 +160,11 @@ namespace tessera
         }
     };
 
+    /// @brief TextCodec specialization for floating-point types using max_digits10 round-trip precision.
     template <typename T>
     struct TextCodec<T, std::enable_if_t<std::is_floating_point_v<T>>>
     {
+        /// @brief Encodes a floating-point value with full round-trip precision.
         static std::string Encode(T value)
         {
             char buffer[128]{};
@@ -166,6 +177,7 @@ namespace tessera
             return std::string(buffer, res.ptr);
         }
 
+        /// @brief Decodes ASCII text into a floating-point value.
         static T Decode(std::string_view text)
         {
             T value{};
@@ -179,16 +191,21 @@ namespace tessera
         }
     };
 
+    /// @brief TextCodec specialization for std::string (identity; outer frames handle delimiters and NUL bytes).
     template <>
     struct TextCodec<std::string>
     {
+        /// @brief Returns the string payload unchanged.
         static std::string Encode(const std::string &value) { return value; }
+        /// @brief Constructs an owning std::string from the framed payload view.
         static std::string Decode(std::string_view text) { return std::string(text); }
     };
 
+    /// @brief TextCodec specialization for std::optional<T>.
     template <typename T>
     struct TextCodec<std::optional<T>>
     {
+        /// @brief Encodes an empty optional as "0" or a present value as "1:<len>:<payload>".
         static std::string Encode(const std::optional<T> &value)
         {
             if (!value)
@@ -200,6 +217,7 @@ namespace tessera
             return out;
         }
 
+        /// @brief Decodes a framed optional value.
         static std::optional<T> Decode(std::string_view text)
         {
             if (text == "0")
@@ -220,9 +238,11 @@ namespace tessera
         }
     };
 
+    /// @brief TextCodec specialization for std::vector<T, Alloc>.
     template <typename T, typename Alloc>
     struct TextCodec<std::vector<T, Alloc>>
     {
+        /// @brief Encodes a vector as `<count>;<len>:<elem>...`.
         static std::string Encode(const std::vector<T, Alloc> &values)
         {
             std::string out = std::to_string(values.size()) + ';';
@@ -233,6 +253,7 @@ namespace tessera
             return out;
         }
 
+        /// @brief Decodes a framed vector payload.
         static std::vector<T, Alloc> Decode(std::string_view text)
         {
             size_t offset{};
@@ -251,11 +272,14 @@ namespace tessera
         }
     };
 
+    /// @brief TextCodec specialization for std::map<Key, Value, Compare, Alloc>.
     template <typename Key, typename Value, typename Compare, typename Alloc>
     struct TextCodec<std::map<Key, Value, Compare, Alloc>>
     {
+        /// @brief Concrete std::map type serialized by this specialization.
         using Map = std::map<Key, Value, Compare, Alloc>;
 
+        /// @brief Encodes a map as `<count>;<klen>:<key><vlen>:<val>...`.
         static std::string Encode(const Map &values)
         {
             std::string out = std::to_string(values.size()) + ';';
@@ -267,6 +291,7 @@ namespace tessera
             return out;
         }
 
+        /// @brief Decodes a framed map payload, rejecting duplicate keys.
         static Map Decode(std::string_view text)
         {
             size_t offset{};
@@ -293,6 +318,7 @@ namespace tessera
     template <typename T>
     struct TextCodec<T, std::enable_if_t<is_table_v<T>>>
     {
+        /// @brief Encodes each mapped field in registration order as length-prefixed frames.
         static std::string Encode(const T &value)
         {
             std::string out;
@@ -304,6 +330,7 @@ namespace tessera
             return out;
         }
 
+        /// @brief Decodes length-prefixed field frames back into a mapped struct.
         static T Decode(std::string_view text)
         {
             T result{};
@@ -321,12 +348,16 @@ namespace tessera
         }
     };
 
+    /// @brief Versioned, alternative-indexed TextCodec specialization for std::variant<Types...>.
     template <typename... Types>
     struct TextCodec<std::variant<Types...>>
     {
+        /// @brief Concrete std::variant type serialized by this specialization.
         using Variant = std::variant<Types...>;
+        /// @brief Wire format version prefix preserving type discrimination across round-trips.
         static constexpr std::string_view kPrefix = "tessera_v1:";
 
+        /// @brief Encodes a variant as `tessera_v1:<index>:<len>:<payload>`.
         static std::string Encode(const Variant &value)
         {
             const std::string payload = std::visit(
@@ -344,6 +375,7 @@ namespace tessera
             return out;
         }
 
+        /// @brief Decodes a versioned framed variant payload back into its original alternative.
         static Variant Decode(std::string_view text)
         {
             if (!text.starts_with(kPrefix))

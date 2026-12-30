@@ -33,7 +33,9 @@ namespace tessera
     template <typename E>
     struct EnumEntry
     {
+        /// @brief Enumerator value.
         E value;
+        /// @brief Stable TEXT representation persisted to the database.
         std::string_view name;
     };
 
@@ -45,6 +47,7 @@ namespace tessera
     template <typename E>
     struct EnumTraits;
 
+    /// @brief Concept satisfied by enum types with an explicit EnumTraits<E> specialization.
     template <typename E>
     concept HasEnumTraits = std::is_enum_v<E> && requires {
         EnumTraits<E>::entries;

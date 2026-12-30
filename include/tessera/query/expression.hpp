@@ -21,6 +21,7 @@ namespace tessera
     template <typename Derived>
     struct Expression
     {
+        /// @brief Downcasts this CRTP base to its concrete derived expression node.
         [[nodiscard]] constexpr const Derived &Self() const noexcept
         {
             return static_cast<const Derived &>(*this);
@@ -47,13 +48,27 @@ namespace tessera
     template <typename Left, typename Right, typename Op>
     struct BinaryExpr;
 
-    struct OpEq   { static constexpr std::string_view kSymbol = "="; };
-    struct OpNeq  { static constexpr std::string_view kSymbol = "!="; };
-    struct OpGt   { static constexpr std::string_view kSymbol = ">"; };
-    struct OpGte  { static constexpr std::string_view kSymbol = ">="; };
-    struct OpLt   { static constexpr std::string_view kSymbol = "<"; };
-    struct OpLte  { static constexpr std::string_view kSymbol = "<="; };
-    struct OpLike { static constexpr std::string_view kSymbol = "LIKE"; };
+    /// @brief SQL equality (`=`) comparison operator tag.
+    struct OpEq   { static constexpr std::string_view kSymbol = "=";    ///< SQL operator token.
+    };
+    /// @brief SQL inequality (`!=`) comparison operator tag.
+    struct OpNeq  { static constexpr std::string_view kSymbol = "!=";   ///< SQL operator token.
+    };
+    /// @brief SQL greater-than (`>`) comparison operator tag.
+    struct OpGt   { static constexpr std::string_view kSymbol = ">";    ///< SQL operator token.
+    };
+    /// @brief SQL greater-than-or-equal (`>=`) comparison operator tag.
+    struct OpGte  { static constexpr std::string_view kSymbol = ">=";   ///< SQL operator token.
+    };
+    /// @brief SQL less-than (`<`) comparison operator tag.
+    struct OpLt   { static constexpr std::string_view kSymbol = "<";    ///< SQL operator token.
+    };
+    /// @brief SQL less-than-or-equal (`<=`) comparison operator tag.
+    struct OpLte  { static constexpr std::string_view kSymbol = "<=";   ///< SQL operator token.
+    };
+    /// @brief SQL pattern-matching (`LIKE`) operator tag.
+    struct OpLike { static constexpr std::string_view kSymbol = "LIKE"; ///< SQL operator token.
+    };
 
     /// @brief Normalizes C-string/string_view literals to owning std::string inside AST nodes.
     template <typename T>
@@ -66,16 +81,21 @@ namespace tessera
     template <typename Class, typename MemberType>
     struct ColumnExpr : Expression<ColumnExpr<Class, MemberType>>
     {
+        /// @brief Struct or class declaring the referenced member.
         using class_type = Class;
+        /// @brief Value type of the referenced member.
         using value_type = MemberType;
 
+        /// @brief Pointer-to-member identifying the mapped column.
         MemberType Class::*member_ptr;
 
+        /// @brief Constructs a column reference from a pointer-to-member.
         explicit constexpr ColumnExpr(MemberType Class::*ptr) noexcept
             : member_ptr(ptr)
         {
         }
 
+        /// @brief Resolves and returns the SQL column name registered in TableTraits<Class>.
         [[nodiscard]] const char *ColumnName() const
         {
             const char *name = nullptr;
@@ -83,35 +103,45 @@ namespace tessera
             return name;
         }
 
+        /// @brief Binds a value to a parameter slot using this column's codec or TypeBinding.
         template <ParameterBinder Binder, typename Value>
         void BindValue(Binder &binder, int index, const Value &value) const
         {
             detail::BindMember<Class>(member_ptr, binder, index, value);
         }
 
+        /// @brief Validates that the requested SQL operation is permitted on this column's codec.
         void CheckOperation(std::string_view op) const
         {
             detail::CheckMemberOperation<Class>(member_ptr, op);
         }
 
+        /// @brief Builds an `IN (...)` predicate from a vector of candidate values.
         template <typename Value>
         [[nodiscard]] auto In(const std::vector<Value> &values) const;
 
+        /// @brief Builds an `IN (...)` predicate from an initializer list of candidate values.
         template <typename Value>
         [[nodiscard]] auto In(std::initializer_list<Value> values) const;
 
+        /// @brief Builds a `NOT IN (...)` predicate from a vector of excluded values.
         template <typename Value>
         [[nodiscard]] auto NotIn(const std::vector<Value> &values) const;
 
+        /// @brief Builds a `NOT IN (...)` predicate from an initializer list of excluded values.
         template <typename Value>
         [[nodiscard]] auto NotIn(std::initializer_list<Value> values) const;
 
+        /// @brief Builds an `IS NULL` predicate for this column.
         [[nodiscard]] auto IsNull() const;
+        /// @brief Builds an `IS NOT NULL` predicate for this column.
         [[nodiscard]] auto IsNotNull() const;
 
+        /// @brief Builds a `LIKE` pattern-matching predicate for this column.
         template <typename Val>
         [[nodiscard]] auto Like(Val &&pattern) const;
 
+        /// @brief Builds an inclusive `BETWEEN low AND high` predicate for this column.
         template <typename Low, typename High>
         [[nodiscard]] auto Between(Low &&low, High &&high) const;
     };
@@ -130,13 +160,18 @@ namespace tessera
         return ColumnExpr<Class, MemberType>(ptr);
     }
 
+    /// @brief AST node representing a SQL `IN (...)` or `NOT IN (...)` predicate.
     template <typename Class, typename MemberType, typename Value>
     struct InExpr : Expression<InExpr<Class, MemberType, Value>>
     {
+        /// @brief Column tested against the candidate set.
         ColumnExpr<Class, MemberType> column;
+        /// @brief Candidate values bound into the SQL placeholder list.
         std::vector<Value> values;
+        /// @brief True for `NOT IN`, false for `IN`.
         bool is_not = false;
 
+        /// @brief Constructs an IN / NOT IN predicate node.
         InExpr(ColumnExpr<Class, MemberType> col, std::vector<Value> vals, bool negated = false)
             : column(col)
             , values(std::move(vals))
@@ -145,37 +180,50 @@ namespace tessera
         }
     };
 
+    /// @brief AST node representing a SQL `IS NULL` predicate.
     template <typename Class, typename MemberType>
     struct IsNullExpr : Expression<IsNullExpr<Class, MemberType>>
     {
+        /// @brief Column tested for SQL NULL.
         ColumnExpr<Class, MemberType> column;
+        /// @brief Compile-time marker indicating an IS NULL test.
         static constexpr bool kIsNullCheck = true;
 
+        /// @brief Constructs an IS NULL predicate node.
         explicit constexpr IsNullExpr(ColumnExpr<Class, MemberType> col) noexcept
             : column(col)
         {
         }
     };
 
+    /// @brief AST node representing a SQL `IS NOT NULL` predicate.
     template <typename Class, typename MemberType>
     struct IsNotNullExpr : Expression<IsNotNullExpr<Class, MemberType>>
     {
+        /// @brief Column tested for non-NULL values.
         ColumnExpr<Class, MemberType> column;
+        /// @brief Compile-time marker indicating an IS NOT NULL test.
         static constexpr bool kIsNullCheck = false;
 
+        /// @brief Constructs an IS NOT NULL predicate node.
         explicit constexpr IsNotNullExpr(ColumnExpr<Class, MemberType> col) noexcept
             : column(col)
         {
         }
     };
 
+    /// @brief AST node representing an inclusive SQL `BETWEEN low AND high` predicate.
     template <typename Class, typename MemberType, typename Low, typename High>
     struct BetweenExpr : Expression<BetweenExpr<Class, MemberType, Low, High>>
     {
+        /// @brief Column tested against the inclusive range.
         ColumnExpr<Class, MemberType> column;
+        /// @brief Lower bound value.
         Low low;
+        /// @brief Upper bound value.
         High high;
 
+        /// @brief Constructs a BETWEEN predicate node.
         BetweenExpr(ColumnExpr<Class, MemberType> col, Low l, High h)
             : column(col)
             , low(std::move(l))
@@ -184,13 +232,18 @@ namespace tessera
         }
     };
 
+    /// @brief AST node representing a binary SQL comparison (`=`, `!=`, `<`, `<=`, `>`, `>=`, `LIKE`).
     template <typename Left, typename Right, typename Op>
     struct BinaryExpr : Expression<BinaryExpr<Left, Right, Op>>
     {
+        /// @brief Left-hand column expression.
         Left left;
+        /// @brief Right-hand literal value or column expression.
         Right right;
+        /// @brief Zero-size operator tag type.
         [[no_unique_address]] Op op{};
 
+        /// @brief Constructs a binary comparison predicate node.
         BinaryExpr(Left l, Right r, Op o = {})
             : left(std::move(l))
             , right(std::move(r))
@@ -199,12 +252,16 @@ namespace tessera
         }
     };
 
+    /// @brief AST node combining two predicates with SQL `AND`.
     template <typename Left, typename Right>
     struct LogicalAndExpr : Expression<LogicalAndExpr<Left, Right>>
     {
+        /// @brief Left operand predicate.
         Left left;
+        /// @brief Right operand predicate.
         Right right;
 
+        /// @brief Constructs a logical AND predicate node.
         LogicalAndExpr(Left l, Right r)
             : left(std::move(l))
             , right(std::move(r))
@@ -212,12 +269,16 @@ namespace tessera
         }
     };
 
+    /// @brief AST node combining two predicates with SQL `OR`.
     template <typename Left, typename Right>
     struct LogicalOrExpr : Expression<LogicalOrExpr<Left, Right>>
     {
+        /// @brief Left operand predicate.
         Left left;
+        /// @brief Right operand predicate.
         Right right;
 
+        /// @brief Constructs a logical OR predicate node.
         LogicalOrExpr(Left l, Right r)
             : left(std::move(l))
             , right(std::move(r))
@@ -225,11 +286,14 @@ namespace tessera
         }
     };
 
+    /// @brief AST node negating a sub-predicate with SQL `NOT (...)`.
     template <typename Sub>
     struct LogicalNotExpr : Expression<LogicalNotExpr<Sub>>
     {
+        /// @brief Predicate negated by this node.
         Sub sub;
 
+        /// @brief Constructs a logical NOT predicate node.
         explicit LogicalNotExpr(Sub s)
             : sub(std::move(s))
         {
@@ -298,7 +362,7 @@ namespace tessera
             *this, StoredLow(std::forward<Low>(low)), StoredHigh(std::forward<High>(high)));
     }
 
-    // Comparison operators
+    /// @brief Builds a SQL equality (`=`) predicate.
     template <typename T, typename M, typename Val>
     [[nodiscard]] auto operator==(ColumnExpr<T, M> col, Val &&val)
     {
@@ -306,6 +370,7 @@ namespace tessera
         return BinaryExpr<ColumnExpr<T, M>, Stored, OpEq>(col, Stored(std::forward<Val>(val)));
     }
 
+    /// @brief Builds a SQL inequality (`!=`) predicate.
     template <typename T, typename M, typename Val>
     [[nodiscard]] auto operator!=(ColumnExpr<T, M> col, Val &&val)
     {
@@ -313,6 +378,7 @@ namespace tessera
         return BinaryExpr<ColumnExpr<T, M>, Stored, OpNeq>(col, Stored(std::forward<Val>(val)));
     }
 
+    /// @brief Builds a SQL greater-than (`>`) predicate.
     template <typename T, typename M, typename Val>
     [[nodiscard]] auto operator>(ColumnExpr<T, M> col, Val &&val)
     {
@@ -320,6 +386,7 @@ namespace tessera
         return BinaryExpr<ColumnExpr<T, M>, Stored, OpGt>(col, Stored(std::forward<Val>(val)));
     }
 
+    /// @brief Builds a SQL greater-than-or-equal (`>=`) predicate.
     template <typename T, typename M, typename Val>
     [[nodiscard]] auto operator>=(ColumnExpr<T, M> col, Val &&val)
     {
@@ -327,6 +394,7 @@ namespace tessera
         return BinaryExpr<ColumnExpr<T, M>, Stored, OpGte>(col, Stored(std::forward<Val>(val)));
     }
 
+    /// @brief Builds a SQL less-than (`<`) predicate.
     template <typename T, typename M, typename Val>
     [[nodiscard]] auto operator<(ColumnExpr<T, M> col, Val &&val)
     {
@@ -334,6 +402,7 @@ namespace tessera
         return BinaryExpr<ColumnExpr<T, M>, Stored, OpLt>(col, Stored(std::forward<Val>(val)));
     }
 
+    /// @brief Builds a SQL less-than-or-equal (`<=`) predicate.
     template <typename T, typename M, typename Val>
     [[nodiscard]] auto operator<=(ColumnExpr<T, M> col, Val &&val)
     {
@@ -341,38 +410,42 @@ namespace tessera
         return BinaryExpr<ColumnExpr<T, M>, Stored, OpLte>(col, Stored(std::forward<Val>(val)));
     }
 
-    // Logical operators
+    /// @brief Combines two predicate expressions with SQL `AND`.
     template <typename E1, typename E2>
     [[nodiscard]] auto operator&&(const Expression<E1> &lhs, const Expression<E2> &rhs)
     {
         return LogicalAndExpr<E1, E2>(lhs.Self(), rhs.Self());
     }
 
+    /// @brief Combines two predicate expressions with SQL `OR`.
     template <typename E1, typename E2>
     [[nodiscard]] auto operator||(const Expression<E1> &lhs, const Expression<E2> &rhs)
     {
         return LogicalOrExpr<E1, E2>(lhs.Self(), rhs.Self());
     }
 
+    /// @brief Negates a predicate expression with SQL `NOT`.
     template <typename E>
     [[nodiscard]] auto operator!(const Expression<E> &expr)
     {
         return LogicalNotExpr<E>(expr.Self());
     }
 
-    // Free helpers
+    /// @brief Free helper creating an `IN (...)` predicate from a vector.
     template <typename Class, typename MemberType, typename Value>
     [[nodiscard]] auto In(ColumnExpr<Class, MemberType> col, const std::vector<Value> &values)
     {
         return col.In(values);
     }
 
+    /// @brief Free helper creating an `IN (...)` predicate from an initializer list.
     template <typename Class, typename MemberType, typename Value>
     [[nodiscard]] auto In(ColumnExpr<Class, MemberType> col, std::initializer_list<Value> values)
     {
         return col.In(values);
     }
 
+    /// @brief Free helper creating a `LIKE` predicate.
     template <typename Class, typename MemberType, typename Val>
     [[nodiscard]] auto Like(ColumnExpr<Class, MemberType> col, Val &&pattern)
     {

@@ -43,17 +43,23 @@ namespace tessera
     class AsyncWriter
     {
     public:
+        /// @brief Constructs an AsyncWriter targeting main (or temp) table T on db.
         explicit AsyncWriter(Database<Driver> &db, bool isTemp = false) noexcept
             : db_(db)
             , isTemp_(isTemp)
         {
         }
 
+        /// @brief Enqueues a single row for background batched insertion.
         void Push(T item) { db_.template InsertAsync<T>(std::move(item), isTemp_); }
+        /// @brief Enqueues a vector of rows for background batched insertion.
         void Push(std::vector<T> items) { db_.template InsertAsync<T>(std::move(items), isTemp_); }
 
+        /// @brief Blocks until all queued asynchronous writes have been committed.
         void Flush() const { db_.FlushAsync(); }
+        /// @brief Returns the number of queued asynchronous write items not yet drained.
         [[nodiscard]] size_t PendingCount() const { return db_.PendingAsyncCount(); }
+        /// @brief Flushes pending writes prior to shutdown.
         void Stop() const { db_.FlushAsync(); }
 
     private:

@@ -22,28 +22,41 @@ namespace tessera
     /// @brief Parsed MySQL/MariaDB connection endpoint components.
     struct MysqlConnectionConfig
     {
+        /// @brief Server hostname or IP address (defaults to "127.0.0.1").
         std::string host = "127.0.0.1";
+        /// @brief Server TCP port (defaults to 3306).
         unsigned int port = 3306;
+        /// @brief Database username.
         std::string user;
+        /// @brief Database password.
         std::string password;
+        /// @brief Default schema / database name.
         std::string database;
+        /// @brief Optional local Unix domain socket path.
         std::string unixSocket;
     };
 
     /// @brief MySQL/MariaDB-specific connection options extending CoreOptions.
     struct MysqlOptions : CoreOptions
     {
+        /// @brief TCP connection timeout in seconds.
         unsigned int connectTimeoutSec = 10;
+        /// @brief Optional socket read timeout in seconds (0 = driver default).
         unsigned int readTimeoutSec = 0;
+        /// @brief Optional socket write timeout in seconds (0 = driver default).
         unsigned int writeTimeoutSec = 0;
+        /// @brief Client character set applied via MYSQL_SET_CHARSET_NAME (default "utf8mb4").
         std::string charset = "utf8mb4";
+        /// @brief When true, appends STRICT_TRANS_TABLES to the session sql_mode.
         bool strictSqlMode = true;
     };
 
     /// @brief MySQL/MariaDB-specific read-only connection options extending ReadOnlyCoreOptions.
     struct MysqlReadOnlyOptions : ReadOnlyCoreOptions
     {
+        /// @brief TCP connection timeout in seconds.
         unsigned int connectTimeoutSec = 10;
+        /// @brief Client character set applied via MYSQL_SET_CHARSET_NAME (default "utf8mb4").
         std::string charset = "utf8mb4";
     };
 

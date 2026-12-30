@@ -2,10 +2,13 @@
 
 [![CI](https://github.com/khubaibumer/Tessera/actions/workflows/ci.yml/badge.svg)](https://github.com/khubaibumer/Tessera/actions/workflows/ci.yml)
 [![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fkhubaibumer%2FTessera%2Fbadges%2Fcoverage.json)](https://github.com/khubaibumer/Tessera/actions/workflows/ci.yml)
+[![Docs](https://github.com/khubaibumer/Tessera/actions/workflows/docs.yml/badge.svg)](https://khubaibumer.github.io/Tessera/)
 [![License](https://img.shields.io/badge/license-GPL--3.0%20%7C%20Commercial-blue.svg)](LICENSING.md)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20%20%7C%2023-informational.svg)](#requirements)
 
 **Zero-overhead, pure C++20 multi-engine SQL ORM — SQLite by default, extensible to PostgreSQL and custom backends via compile-time policies.**
+
+**API reference:** <https://khubaibumer.github.io/Tessera/> · **Best Practices Guide:** [docs/best_practices.md](docs/best_practices.md)
 
 Tessera delivers near-1.0x performance parity with hand-written C database APIs by combining C++20 concepts, CRTP expression trees, template metaprogramming, static SQL shape caching, and bounded statement pooling—with **zero mandatory third-party header dependencies** (no Boost, no Poco, no `fmt`, no `magic_enum` required).
 
@@ -29,7 +32,7 @@ Tessera delivers near-1.0x performance parity with hand-written C database APIs 
   - `Upsert` / `StageUpsert` with primary key or explicit `OnConflict(...)` targets.
   - `WhereInTemp` for huge key-set lookups without hitting SQL parameter limits.
 - **Per-Field Codecs & Safe Type System**:
-  - Built-in overflow-checked signed/unsigned integers, `bool`, `float`/`double`, NUL-safe `std::string`, `std::vector<uint8_t|char|std::byte>` BLOBs, `std::optional<T>`, `std::chrono::time_point`, enums, and framed versioned `std::variant<...>`.
+  - Built-in overflow-checked signed/unsigned integers, `bool`, `float`/`double`, NUL-safe `std::string`, binary `std::vector` BLOBs (`uint8_t`, `char`, `std::byte`), `std::optional<T>`, `std::chrono::time_point`, enums, and framed versioned `std::variant<...>`.
   - Opt-in per-field `Codec(encoder, decoder)` and `EnumTextCodec{}` (zero-dependency via `TESSERA_ENUM_MAP`, or automatic `magic_enum` if present) with conservative SQL operator guards.
 - **Production Concurrency & Resilience**:
   - Writer-preferring shared mutex (`WriterPreferringSharedMutex`).
@@ -207,6 +210,7 @@ target_link_libraries(my_app PRIVATE Tessera::tessera)
 | `TESSERA_BUILD_TESTS` | `ON` (top-level) | Build unit, integration, concurrency, and compile-fail tests |
 | `TESSERA_BUILD_EXAMPLES` | `OFF` | Build example applications (`examples/`) |
 | `TESSERA_BUILD_BENCHMARKS` | `OFF` | Build paired ORM vs. raw `sqlite3` benchmark |
+| `TESSERA_BUILD_DOCS` | `OFF` | Generate Doxygen HTML API reference (`tessera_docs` target) |
 | `TESSERA_ENABLE_COVERAGE` | `OFF` | Instrument targets for `gcovr` coverage (`tessera_coverage`) |
 
 ---

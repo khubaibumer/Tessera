@@ -32,12 +32,15 @@ namespace tessera
         TableTraits<T>::fields;
     };
 
+    /// @brief Boolean trait evaluating to true when T is registered with TESSERA_TABLE.
     template <typename T>
     inline constexpr bool is_table_v = MappedTable<T>;
 
+    /// @brief Boolean trait evaluating to true when T declares constraints with TESSERA_CONSTRAINTS.
     template <typename T>
     inline constexpr bool has_table_constraints_v = requires { TableConstraints<T>::constraints; };
 
+    /// @brief Boolean trait evaluating to true when T is bound to a shared sequence via TESSERA_SHARED_SEQUENCE.
     template <typename T>
     inline constexpr bool has_shared_sequence_v = requires {
         SharedSequenceTraits<T>::name;
@@ -48,16 +51,21 @@ namespace tessera
     template <typename T>
     struct MemberPointerTraits;
 
+    /// @brief Specialization of MemberPointerTraits for pointers to data members.
     template <typename Class, typename Type>
     struct MemberPointerTraits<Type Class::*>
     {
+        /// @brief Struct or class type declaring the member.
         using class_type = Class;
+        /// @brief Value type of the member field.
         using value_type = Type;
     };
 
+    /// @brief Alias yielding the owning class of a member pointer type.
     template <typename MemberPtr>
     using member_class_t = typename MemberPointerTraits<std::decay_t<MemberPtr>>::class_type;
 
+    /// @brief Alias yielding the value type of a member pointer type.
     template <typename MemberPtr>
     using member_value_t = typename MemberPointerTraits<std::decay_t<MemberPtr>>::value_type;
 

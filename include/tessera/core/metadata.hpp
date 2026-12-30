@@ -20,24 +20,27 @@ namespace tessera
     /// @brief Column-level schema flags specifying constraints and indexing options.
     enum FieldFlags : uint32_t
     {
-        NONE          = 0,
-        PRIMARY_KEY   = 1U << 0,
-        AUTOINCREMENT = 1U << 1,
-        NOT_NULL      = 1U << 2,
-        UNIQUE        = 1U << 3,
-        INDEXED       = 1U << 4
+        NONE          = 0,       ///< No column-level constraints.
+        PRIMARY_KEY   = 1U << 0, ///< Column participates in the table's primary key.
+        AUTOINCREMENT = 1U << 1, ///< Database-generated monotonic primary key (signed integral only).
+        NOT_NULL      = 1U << 2, ///< Column rejects SQL NULL values.
+        UNIQUE        = 1U << 3, ///< Column values must be unique across the table.
+        INDEXED       = 1U << 4  ///< Creates a secondary index on this column.
     };
 
+    /// @brief Bitwise OR combining two FieldFlags masks.
     constexpr FieldFlags operator|(FieldFlags a, FieldFlags b) noexcept
     {
         return static_cast<FieldFlags>(static_cast<uint32_t>(a) | static_cast<uint32_t>(b));
     }
 
+    /// @brief Bitwise AND testing FieldFlags bits.
     constexpr FieldFlags operator&(FieldFlags a, FieldFlags b) noexcept
     {
         return static_cast<FieldFlags>(static_cast<uint32_t>(a) & static_cast<uint32_t>(b));
     }
 
+    /// @brief Bitwise NOT inverting a FieldFlags mask.
     constexpr FieldFlags operator~(FieldFlags a) noexcept
     {
         return static_cast<FieldFlags>(~static_cast<uint32_t>(a));
@@ -47,13 +50,20 @@ namespace tessera
     template <typename Class, typename Type, typename CodecType = detail::NoCodec>
     struct FieldMeta
     {
+        /// @brief Pointer-to-member binding this column to a field on Class.
         Type Class::*member_ptr;
+        /// @brief SQL column name.
         const char *name;
+        /// @brief Bitmask of FieldFlags applied to this column.
         uint32_t flags;
+        /// @brief Optional per-field codec (zero-size when stateless via [[no_unique_address]]).
         [[no_unique_address]] CodecType codec{};
 
+        /// @brief Owning mapped struct type.
         using class_type = Class;
+        /// @brief C++ field value type.
         using value_type = Type;
+        /// @brief Attached field codec type (detail::NoCodec if none).
         using codec_type = CodecType;
     };
 
@@ -61,6 +71,7 @@ namespace tessera
     template <typename Class, typename... Types>
     struct UniqueConstraint
     {
+        /// @brief Tuple of member pointers participating in the composite UNIQUE constraint.
         std::tuple<Types Class::*...> members;
     };
 
@@ -68,27 +79,33 @@ namespace tessera
     template <bool Unique, typename Class, typename... Types>
     struct IndexConstraint
     {
+        /// @brief SQL index name.
         const char *name;
+        /// @brief Tuple of member pointers indexed in declaration order.
         std::tuple<Types Class::*...> members;
     };
 
-    /// @brief Foreign key reference action.
+    /// @brief Foreign key referential action for ON DELETE / ON UPDATE clauses.
     enum class ReferentialAction
     {
-        NoAction,
-        Restrict,
-        Cascade,
-        SetNull,
-        SetDefault
+        NoAction,   ///< SQL NO ACTION.
+        Restrict,   ///< SQL RESTRICT.
+        Cascade,    ///< SQL CASCADE.
+        SetNull,    ///< SQL SET NULL.
+        SetDefault  ///< SQL SET DEFAULT.
     };
 
     /// @brief Declarative foreign key constraint descriptor.
     template <typename Class, typename Type, typename RefClass, typename RefType>
     struct ForeignKeyConstraint
     {
+        /// @brief Referencing member pointer on the child table.
         Type Class::*member;
+        /// @brief Referenced member pointer on the parent table.
         RefType RefClass::*ref_member;
+        /// @brief Referential action executed when a referenced parent row is deleted.
         ReferentialAction on_delete = ReferentialAction::NoAction;
+        /// @brief Referential action executed when a referenced parent key is updated.
         ReferentialAction on_update = ReferentialAction::NoAction;
     };
 

@@ -24,8 +24,8 @@ namespace tessera
     /// @brief SQL join kind supported by JoinBuilder.
     enum class JoinKind
     {
-        Inner,
-        Left
+        Inner, ///< SQL INNER JOIN (returns only matching row pairs).
+        Left   ///< SQL LEFT JOIN (preserves all rows from the left table).
     };
 
     namespace detail

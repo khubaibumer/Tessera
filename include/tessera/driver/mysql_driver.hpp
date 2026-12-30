@@ -73,17 +73,26 @@ namespace tessera
     class MysqlBinder
     {
     public:
+        /// @brief Storage backing one bound MYSQL_BIND parameter slot.
         struct ParamSlot
         {
+            /// @brief MySQL binary protocol field type.
             enum_field_types fieldType = MYSQL_TYPE_NULL;
+            /// @brief Non-zero when SQL NULL is bound.
             detail::MysqlBoolFlag isNull = 1;
+            /// @brief Storage for boolean parameter values.
             int8_t boolVal = 0;
+            /// @brief Storage for 64-bit integer parameter values.
             int64_t intVal = 0;
+            /// @brief Storage for double-precision floating-point values.
             double doubleVal = 0.0;
+            /// @brief Owned byte storage for string and BLOB parameter values.
             std::string buffer;
+            /// @brief Byte length pointed to by MYSQL_BIND::length.
             unsigned long length = 0;
         };
 
+        /// @brief Binds SQL NULL at 1-based parameter index.
         void BindNull(int index)
         {
             auto &s = At(index);
@@ -93,6 +102,7 @@ namespace tessera
             s.buffer.clear();
         }
 
+        /// @brief Binds a boolean as MYSQL_TYPE_TINY.
         void BindBool(int index, bool value)
         {
             auto &s = At(index);
@@ -102,6 +112,7 @@ namespace tessera
             s.length = sizeof(int8_t);
         }
 
+        /// @brief Binds a signed 64-bit integer as MYSQL_TYPE_LONGLONG.
         void BindInt64(int index, int64_t value)
         {
             auto &s = At(index);
@@ -111,6 +122,7 @@ namespace tessera
             s.length = sizeof(int64_t);
         }
 
+        /// @brief Binds a double as MYSQL_TYPE_DOUBLE.
         void BindDouble(int index, double value)
         {
             auto &s = At(index);
@@ -120,6 +132,7 @@ namespace tessera
             s.length = sizeof(double);
         }
 
+        /// @brief Binds a UTF-8 string view as MYSQL_TYPE_STRING.
         void BindText(int index, std::string_view value)
         {
             auto &s = At(index);
@@ -129,6 +142,7 @@ namespace tessera
             s.length = static_cast<unsigned long>(s.buffer.size());
         }
 
+        /// @brief Binds raw binary bytes as MYSQL_TYPE_BLOB.
         void BindBlob(int index, BlobView value)
         {
             auto &s = At(index);
@@ -138,8 +152,10 @@ namespace tessera
             s.length = static_cast<unsigned long>(s.buffer.size());
         }
 
+        /// @brief Clears all bound parameter slots.
         void Clear() noexcept { slots_.clear(); }
 
+        /// @brief Materializes the MYSQL_BIND array pointing to internal slot storage.
         [[nodiscard]] std::vector<MYSQL_BIND> BuildBindings()
         {
             std::vector<MYSQL_BIND> binds(slots_.size());
@@ -198,18 +214,28 @@ namespace tessera
     class MysqlReader
     {
     public:
+        /// @brief Per-column output buffer bound via mysql_stmt_bind_result.
         struct ColumnBuffer
         {
+            /// @brief Logical wire value kind derived from result metadata.
             WireValueKind kind = WireValueKind::Text;
+            /// @brief MySQL bind buffer type used for fetching this column.
             enum_field_types mysqlType = MYSQL_TYPE_STRING;
+            /// @brief Non-zero when the current row contains SQL NULL in this column.
             detail::MysqlBoolFlag isNull = 0;
+            /// @brief Truncation/error flag populated by libmysqlclient.
             detail::MysqlBoolFlag error = 0;
+            /// @brief Actual byte length of the fetched column value.
             unsigned long length = 0;
+            /// @brief Integer output storage.
             int64_t intVal = 0;
+            /// @brief Floating-point output storage.
             double doubleVal = 0.0;
+            /// @brief Variable-length byte buffer for TEXT/BLOB values.
             std::vector<char> bytes;
         };
 
+        /// @brief Allocates and binds result buffers matching the statement's MYSQL_RES metadata.
         void PrepareMetadata(MYSQL_STMT *stmt, MYSQL_RES *meta)
         {
             columns_.clear();
@@ -313,38 +339,45 @@ namespace tessera
             }
         }
 
+        /// @brief Releases allocated result column buffers.
         void Clear() noexcept
         {
             columns_.clear();
             binds_.clear();
         }
 
+        /// @brief Returns true when column `col` is SQL NULL.
         [[nodiscard]] bool IsNull(int col) const noexcept
         {
             return columns_[static_cast<size_t>(col)].isNull != 0;
         }
 
+        /// @brief Returns the WireValueKind of column `col`.
         [[nodiscard]] WireValueKind ColumnKind(int col) const noexcept
         {
             const auto &c = columns_[static_cast<size_t>(col)];
             return c.isNull ? WireValueKind::Null : c.kind;
         }
 
+        /// @brief Reads column `col` as a boolean.
         [[nodiscard]] bool GetBool(int col) const noexcept
         {
             return columns_[static_cast<size_t>(col)].intVal != 0;
         }
 
+        /// @brief Reads column `col` as a signed 64-bit integer.
         [[nodiscard]] int64_t GetInt64(int col) const noexcept
         {
             return columns_[static_cast<size_t>(col)].intVal;
         }
 
+        /// @brief Reads column `col` as a double.
         [[nodiscard]] double GetDouble(int col) const noexcept
         {
             return columns_[static_cast<size_t>(col)].doubleVal;
         }
 
+        /// @brief Returns a non-owning string view over column `col`.
         [[nodiscard]] std::string_view GetText(int col) const noexcept
         {
             const auto &c = columns_[static_cast<size_t>(col)];
@@ -355,6 +388,7 @@ namespace tessera
             return std::string_view(c.bytes.data(), static_cast<size_t>(c.length));
         }
 
+        /// @brief Returns a non-owning byte span over BLOB column `col`.
         [[nodiscard]] BlobView GetBlob(int col) const noexcept
         {
             const auto &c = columns_[static_cast<size_t>(col)];
@@ -377,9 +411,12 @@ namespace tessera
     class MysqlStatement
     {
     public:
+        /// @brief Parameter binder type for this statement.
         using binder_type = MysqlBinder;
+        /// @brief Row reader type for this statement.
         using reader_type = MysqlReader;
 
+        /// @brief Takes ownership of a prepared MYSQL_STMT handle.
         MysqlStatement(MYSQL_STMT *stmt, std::string sql, int64_t &lastInsertIdOut, int64_t &affectedRowsOut)
             : stmt_(stmt)
             , sql_(std::move(sql))
@@ -388,6 +425,7 @@ namespace tessera
         {
         }
 
+        /// @brief Closes the underlying MYSQL_STMT handle.
         ~MysqlStatement()
         {
             if (stmt_)
@@ -396,12 +434,17 @@ namespace tessera
             }
         }
 
+        /// @brief MysqlStatement is non-copyable.
         MysqlStatement(const MysqlStatement &) = delete;
+        /// @brief MysqlStatement is non-copy-assignable.
         MysqlStatement &operator=(const MysqlStatement &) = delete;
 
+        /// @brief Returns the parameter binder for this statement.
         [[nodiscard]] binder_type &Binder() noexcept { return binder_; }
+        /// @brief Returns the row reader for the currently fetched row.
         [[nodiscard]] const reader_type &Reader() const noexcept { return reader_; }
 
+        /// @brief Executes on first call and fetches the next result row (re-fetching truncated columns if needed).
         [[nodiscard]] StepResult Step()
         {
             if (!executed_)
@@ -429,6 +472,7 @@ namespace tessera
             throw detail::MakeMysqlStmtError(stmt_, sql_);
         }
 
+        /// @brief Frees stored results and resets the statement for pool reuse.
         void Reset()
         {
             if (stmt_)
@@ -500,21 +544,33 @@ namespace tessera
     class MysqlDriver
     {
     public:
+        /// @brief SQL dialect policy used by MysqlDriver.
         using dialect_type = MysqlDialect;
+        /// @brief Writable connection options struct.
         using options_type = MysqlOptions;
+        /// @brief Read-only connection options struct.
         using read_only_options_type = MysqlReadOnlyOptions;
+        /// @brief Prepared statement handle type.
         using statement_type = MysqlStatement;
 
+        /// @brief True because a single MYSQL connection handle requires serialization.
         static constexpr bool kRequiresConnectionLock = true;
+        /// @brief True because MySQL supports session-local TEMPORARY tables.
         static constexpr bool kSupportsTempTables = true;
+        /// @brief True because MySQL supports information_schema column/index inspection.
         static constexpr bool kSupportsSchemaInspection = true;
 
+        /// @brief Constructs an unopened MysqlDriver.
         MysqlDriver() = default;
+        /// @brief Closes the MySQL connection if open.
         ~MysqlDriver() { Close(); }
 
+        /// @brief MysqlDriver is non-copyable.
         MysqlDriver(const MysqlDriver &) = delete;
+        /// @brief MysqlDriver is non-copy-assignable.
         MysqlDriver &operator=(const MysqlDriver &) = delete;
 
+        /// @brief Opens a writable MySQL/MariaDB connection from a URI or key-value string.
         void Open(const std::string &uri, const MysqlOptions &options)
         {
             Close();
@@ -529,6 +585,7 @@ namespace tessera
             }
         }
 
+        /// @brief Opens a MySQL/MariaDB connection configured with server-side READ ONLY transactions.
         void OpenReadOnly(const std::string &uri, const MysqlReadOnlyOptions &options)
         {
             Close();
@@ -539,6 +596,7 @@ namespace tessera
             ExecuteRaw("SET SESSION TRANSACTION READ ONLY;");
         }
 
+        /// @brief Closes the underlying MYSQL connection handle.
         void Close() noexcept
         {
             if (conn_)
@@ -549,9 +607,12 @@ namespace tessera
             inTransaction_ = false;
         }
 
+        /// @brief Returns true when the MYSQL connection handle is open.
         [[nodiscard]] bool IsOpen() const noexcept { return conn_ != nullptr; }
+        /// @brief Returns true when the session was opened read-only.
         [[nodiscard]] bool IsReadOnly() const noexcept { return readOnly_; }
 
+        /// @brief Returns true when a MySQL transaction is currently active.
         [[nodiscard]] bool InTransaction() const noexcept
         {
             if (!conn_)
@@ -565,6 +626,7 @@ namespace tessera
 #endif
         }
 
+        /// @brief Executes a raw SQL command via mysql_real_query.
         void ExecuteRaw(std::string_view sql)
         {
             EnsureOpen(sql);
@@ -574,7 +636,6 @@ namespace tessera
                 Log("MySQL error (" + std::to_string(err.NativeCode()) + "): " + err.Message());
                 throw err;
             }
-            // Drain any result sets produced by raw queries.
             if (MYSQL_RES *res = mysql_store_result(conn_))
             {
                 mysql_free_result(res);
@@ -589,6 +650,7 @@ namespace tessera
             }
         }
 
+        /// @brief Prepares a binary-protocol MYSQL_STMT for the given SQL string.
         [[nodiscard]] std::unique_ptr<MysqlStatement> Prepare(std::string_view sql) const
         {
             EnsureOpen(sql);
@@ -606,9 +668,12 @@ namespace tessera
             return std::make_unique<MysqlStatement>(raw, std::string(sql), lastInsertRowId_, affectedRows_);
         }
 
+        /// @brief Returns the last generated AUTO_INCREMENT identifier.
         [[nodiscard]] int64_t LastInsertRowId() const noexcept { return lastInsertRowId_; }
+        /// @brief Returns the number of rows affected by the most recent prepared statement.
         [[nodiscard]] int64_t AffectedRows() const noexcept { return affectedRows_; }
 
+        /// @brief Checks whether a table exists in the currently selected database.
         [[nodiscard]] bool TableExists(std::string_view tableName) const
         {
             EnsureOpen("TableExists");
@@ -620,6 +685,7 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
+        /// @brief Inspects table column definitions via information_schema.COLUMNS.
         [[nodiscard]] std::vector<ColumnInfo> InspectTableColumns(std::string_view tableName, bool isTemp) const
         {
             EnsureOpen("InspectTableColumns");
@@ -660,6 +726,7 @@ namespace tessera
             return cols;
         }
 
+        /// @brief Checks whether the table has a UNIQUE index covering `columns` via information_schema.STATISTICS.
         [[nodiscard]] bool HasUniqueConstraintOn(std::string_view tableName,
                                                  const std::vector<std::string> &columns,
                                                  bool /*requireBinaryCollation*/) const
@@ -697,8 +764,9 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
-        // MySQL-specific accessors via db.Backend()
+        /// @brief Returns the raw libmysqlclient MYSQL connection handle.
         [[nodiscard]] MYSQL *RawHandle() const noexcept { return conn_; }
+        /// @brief Returns the MySQL connection URI used to open this driver.
         [[nodiscard]] const std::string &Uri() const noexcept { return uri_; }
 
     private:

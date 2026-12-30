@@ -33,44 +33,44 @@ namespace tessera
     /// @brief SQLite auto_vacuum modes.
     enum class SqliteAutoVacuum : int
     {
-        None = 0,
-        Full = 1,
-        Incremental = 2
+        None = 0,       ///< Disable automatic vacuuming (`PRAGMA auto_vacuum = NONE`).
+        Full = 1,       ///< Shrink database file on every commit (`PRAGMA auto_vacuum = FULL`).
+        Incremental = 2 ///< Reclaim freelist pages on demand (`PRAGMA auto_vacuum = INCREMENTAL`).
     };
 
     /// @brief SQLite journal_mode options.
     enum class SqliteJournalMode
     {
-        Delete,
-        Truncate,
-        Persist,
-        Memory,
-        Wal,
-        Off
+        Delete,   ///< Delete rollback journal after each transaction.
+        Truncate, ///< Truncate rollback journal to zero length instead of unlinking.
+        Persist,  ///< Zero out rollback journal header instead of unlinking.
+        Memory,   ///< Keep rollback journal in RAM (fast, not crash-safe).
+        Wal,      ///< Write-Ahead Logging for concurrent reads and high write throughput.
+        Off       ///< Disable rollback journal entirely (unsafe on crash).
     };
 
     /// @brief SQLite synchronous durability modes.
     enum class SqliteSynchronous
     {
-        Off,
-        Normal,
-        Full,
-        Extra
+        Off,    ///< Do not sync to disk (fastest, risks corruption on power loss).
+        Normal, ///< Sync at critical moments (recommended with WAL mode).
+        Full,   ///< Sync before continuing after every critical disk write.
+        Extra   ///< Like Full plus directory sync on rollback journal unlink.
     };
 
     /// @brief SQLite temp_store options.
     enum class SqliteTempStore
     {
-        Default,
-        File,
-        Memory
+        Default, ///< Use SQLite compile-time default temp storage.
+        File,    ///< Store temporary tables and indices in files.
+        Memory   ///< Store temporary tables and indices in RAM.
     };
 
     /// @brief SQLite foreign_keys enforcement toggle.
     enum class SqliteForeignKeys
     {
-        On,
-        Off
+        On,  ///< Enforce FOREIGN KEY constraints (`PRAGMA foreign_keys = ON`).
+        Off  ///< Disable FOREIGN KEY constraint enforcement (`PRAGMA foreign_keys = OFF`).
     };
 
     namespace detail
@@ -156,27 +156,44 @@ namespace tessera
     /// @brief SQLite-specific connection options extending CoreOptions.
     struct SqliteOptions : CoreOptions
     {
+        /// @brief SQLite journal_mode PRAGMA setting (defaults to WAL).
         SqliteJournalMode journalMode = SqliteJournalMode::Wal;
+        /// @brief SQLite synchronous durability level (defaults to FULL).
         SqliteSynchronous synchronous = SqliteSynchronous::Full;
+        /// @brief Storage location for temporary tables and indices (defaults to MEMORY).
         SqliteTempStore tempStore = SqliteTempStore::Memory;
+        /// @brief Foreign key constraint enforcement toggle (defaults to ON).
         SqliteForeignKeys foreignKeys = SqliteForeignKeys::On;
+        /// @brief Optional auto_vacuum mode applied to new databases (or on explicit Vacuum()).
         std::optional<SqliteAutoVacuum> autoVacuum;
+        /// @brief Default page count reclaimed per IncrementalVacuum() call (0 = all possible).
         size_t incrementalVacuumPages = 0;
+        /// @brief SQLite busy_timeout duration in milliseconds.
         int busyTimeoutMs = 5000;
+        /// @brief Database page size in bytes (power of two in [512, 65536]; applies to new databases only).
         size_t pageSize = 4096;
+        /// @brief Optional maximum main-database page count (mutually exclusive with maxSizeBytes).
         std::optional<size_t> maxPageCount;
+        /// @brief Optional maximum main-database size in bytes, rounded down to whole pages.
         std::optional<int64_t> maxSizeBytes;
+        /// @brief When true, attempts online VACUUM INTO recovery before archiving a corrupt database.
         bool autoRecoverOnCorruption = false;
+        /// @brief When true, archives corrupted database files as `.corrupt.bak` instead of deleting them.
         bool archiveCorruptedDatabase = true;
+        /// @brief When true, archives a startup-busy database as `.busy.bak` and recreates it.
         bool recoverBusyDatabase = false;
     };
 
     /// @brief SQLite-specific read-only connection options extending ReadOnlyCoreOptions.
     struct SqliteReadOnlyOptions : ReadOnlyCoreOptions
     {
+        /// @brief SQLite busy_timeout duration in milliseconds for the reader connection.
         int busyTimeoutMs = 5000;
+        /// @brief Temporary storage used for reader-local temp tables (e.g. WhereInTemp).
         SqliteTempStore tempStore = SqliteTempStore::Memory;
+        /// @brief When true, opening throws unless the database is in WAL journal mode.
         bool requireWal = true;
+        /// @brief When true, runs `PRAGMA quick_check` at open and throws if corrupt.
         bool verifyIntegrityOnOpen = true;
     };
 
@@ -184,6 +201,7 @@ namespace tessera
     class SqliteBinder
     {
     public:
+        /// @brief Constructs a binder targeting a prepared sqlite3_stmt.
         explicit SqliteBinder(sqlite3 *db, sqlite3_stmt *stmt, std::string_view sql) noexcept
             : db_(db)
             , stmt_(stmt)
@@ -191,26 +209,31 @@ namespace tessera
         {
         }
 
+        /// @brief Binds SQL NULL at 1-based parameter index.
         void BindNull(int index)
         {
             CheckBind(sqlite3_bind_null(stmt_, index));
         }
 
+        /// @brief Binds a boolean as SQLite integer 1 or 0.
         void BindBool(int index, bool value)
         {
             CheckBind(sqlite3_bind_int(stmt_, index, value ? 1 : 0));
         }
 
+        /// @brief Binds a signed 64-bit integer.
         void BindInt64(int index, int64_t value)
         {
             CheckBind(sqlite3_bind_int64(stmt_, index, value));
         }
 
+        /// @brief Binds an IEEE-754 double-precision floating-point value.
         void BindDouble(int index, double value)
         {
             CheckBind(sqlite3_bind_double(stmt_, index, value));
         }
 
+        /// @brief Binds a UTF-8 string view (preserving embedded NUL bytes).
         void BindText(int index, std::string_view value)
         {
             const char *ptr = value.empty() ? "" : value.data();
@@ -218,9 +241,9 @@ namespace tessera
                                           SQLITE_TRANSIENT, SQLITE_UTF8));
         }
 
+        /// @brief Binds raw binary bytes as a SQLite BLOB (keeping empty BLOBs distinct from NULL).
         void BindBlob(int index, BlobView value)
         {
-            // Non-null empty pointer ensures SQLite binds an empty BLOB rather than SQL NULL.
             const void *ptr = value.empty() ? static_cast<const void *>("") : static_cast<const void *>(value.data());
             CheckBind(sqlite3_bind_blob64(stmt_, index, ptr, static_cast<sqlite3_uint64>(value.size()),
                                           SQLITE_TRANSIENT));
@@ -244,16 +267,19 @@ namespace tessera
     class SqliteReader
     {
     public:
+        /// @brief Constructs a reader over an active sqlite3_stmt row.
         explicit SqliteReader(sqlite3_stmt *stmt) noexcept
             : stmt_(stmt)
         {
         }
 
+        /// @brief Returns true when 0-based column `col` is SQL NULL.
         [[nodiscard]] bool IsNull(int col) const noexcept
         {
             return sqlite3_column_type(stmt_, col) == SQLITE_NULL;
         }
 
+        /// @brief Returns the SQLite storage class mapped to WireValueKind.
         [[nodiscard]] WireValueKind ColumnKind(int col) const noexcept
         {
             switch (sqlite3_column_type(stmt_, col))
@@ -267,21 +293,25 @@ namespace tessera
             }
         }
 
+        /// @brief Reads column `col` as a boolean (non-zero integer).
         [[nodiscard]] bool GetBool(int col) const noexcept
         {
             return sqlite3_column_int(stmt_, col) != 0;
         }
 
+        /// @brief Reads column `col` as a signed 64-bit integer.
         [[nodiscard]] int64_t GetInt64(int col) const noexcept
         {
             return sqlite3_column_int64(stmt_, col);
         }
 
+        /// @brief Reads column `col` as a double.
         [[nodiscard]] double GetDouble(int col) const noexcept
         {
             return sqlite3_column_double(stmt_, col);
         }
 
+        /// @brief Returns a non-owning UTF-8 string view over column `col`.
         [[nodiscard]] std::string_view GetText(int col) const noexcept
         {
             const unsigned char *text = sqlite3_column_text(stmt_, col);
@@ -293,6 +323,7 @@ namespace tessera
             return std::string_view(reinterpret_cast<const char *>(text), static_cast<size_t>(bytes));
         }
 
+        /// @brief Returns a non-owning byte span over BLOB column `col`.
         [[nodiscard]] BlobView GetBlob(int col) const noexcept
         {
             const void *blob = sqlite3_column_blob(stmt_, col);
@@ -315,9 +346,12 @@ namespace tessera
     class SqliteStatement
     {
     public:
+        /// @brief Parameter binder type for this statement.
         using binder_type = SqliteBinder;
+        /// @brief Row reader type for this statement.
         using reader_type = SqliteReader;
 
+        /// @brief Takes ownership of a prepared sqlite3_stmt handle.
         SqliteStatement(sqlite3 *db, sqlite3_stmt *stmt, std::string sql) noexcept
             : db_(db)
             , stmt_(stmt)
@@ -327,6 +361,7 @@ namespace tessera
         {
         }
 
+        /// @brief Finalizes the underlying sqlite3_stmt handle.
         ~SqliteStatement()
         {
             if (stmt_)
@@ -335,12 +370,17 @@ namespace tessera
             }
         }
 
+        /// @brief SqliteStatement is non-copyable.
         SqliteStatement(const SqliteStatement &) = delete;
+        /// @brief SqliteStatement is non-copy-assignable.
         SqliteStatement &operator=(const SqliteStatement &) = delete;
 
+        /// @brief Returns the parameter binder for this statement.
         [[nodiscard]] binder_type &Binder() noexcept { return binder_; }
+        /// @brief Returns the row reader for the current result row.
         [[nodiscard]] const reader_type &Reader() const noexcept { return reader_; }
 
+        /// @brief Advances execution by one row, throwing DatabaseError on SQLite failures.
         [[nodiscard]] StepResult Step()
         {
             const int rc = sqlite3_step(stmt_);
@@ -355,6 +395,7 @@ namespace tessera
             throw detail::MakeSqliteError(db_, rc, sql_);
         }
 
+        /// @brief Resets statement execution state and clears bound parameters for reuse.
         void Reset()
         {
             if (stmt_)
@@ -364,6 +405,7 @@ namespace tessera
             }
         }
 
+        /// @brief Returns the raw underlying sqlite3_stmt pointer.
         [[nodiscard]] sqlite3_stmt *RawHandle() const noexcept { return stmt_; }
 
     private:
@@ -380,21 +422,33 @@ namespace tessera
     class SqliteDriver
     {
     public:
+        /// @brief SQL dialect policy used by SqliteDriver.
         using dialect_type = SqliteDialect;
+        /// @brief Writable connection options struct.
         using options_type = SqliteOptions;
+        /// @brief Read-only connection options struct.
         using read_only_options_type = SqliteReadOnlyOptions;
+        /// @brief Prepared statement handle type.
         using statement_type = SqliteStatement;
 
+        /// @brief True because a single SQLite handle requires reader-writer serialization.
         static constexpr bool kRequiresConnectionLock = true;
+        /// @brief True because SQLite supports session-local temp tables.
         static constexpr bool kSupportsTempTables = true;
+        /// @brief True because SQLite supports PRAGMA schema inspection.
         static constexpr bool kSupportsSchemaInspection = true;
 
+        /// @brief Constructs an unopened SqliteDriver.
         SqliteDriver() = default;
+        /// @brief Closes the SQLite connection if still open.
         ~SqliteDriver() { Close(); }
 
+        /// @brief SqliteDriver is non-copyable.
         SqliteDriver(const SqliteDriver &) = delete;
+        /// @brief SqliteDriver is non-copy-assignable.
         SqliteDriver &operator=(const SqliteDriver &) = delete;
 
+        /// @brief Opens a writable SQLite database and applies configured PRAGMAs and recovery policy.
         void Open(const std::string &uri, const SqliteOptions &options)
         {
             Close();
@@ -431,6 +485,7 @@ namespace tessera
             }
         }
 
+        /// @brief Opens an existing SQLite file with SQLITE_OPEN_READONLY without modifying it.
         void OpenReadOnly(const std::string &uri, const SqliteReadOnlyOptions &options)
         {
             Close();
@@ -522,16 +577,21 @@ namespace tessera
             }
         }
 
+        /// @brief Closes the underlying SQLite connection handle.
         void Close() noexcept { CloseHandle(); }
 
+        /// @brief Reports whether the SQLite connection handle is open.
         [[nodiscard]] bool IsOpen() const noexcept { return db_ != nullptr; }
+        /// @brief Reports whether the connection was opened read-only.
         [[nodiscard]] bool IsReadOnly() const noexcept { return readOnly_; }
 
+        /// @brief Reports whether an explicit SQLite transaction is currently active.
         [[nodiscard]] bool InTransaction() const noexcept
         {
             return db_ != nullptr && sqlite3_get_autocommit(db_) == 0;
         }
 
+        /// @brief Executes a raw SQL string via sqlite3_exec.
         void ExecuteRaw(std::string_view sql)
         {
             EnsureOpen(sql);
@@ -547,6 +607,7 @@ namespace tessera
             }
         }
 
+        /// @brief Prepares a persistent SQLite statement for the given SQL text.
         [[nodiscard]] std::unique_ptr<SqliteStatement> Prepare(std::string_view sql) const
         {
             EnsureOpen(sql);
@@ -560,16 +621,19 @@ namespace tessera
             return std::make_unique<SqliteStatement>(db_, raw, std::string(sql));
         }
 
+        /// @brief Returns the last inserted SQLite rowid.
         [[nodiscard]] int64_t LastInsertRowId() const noexcept
         {
             return db_ ? static_cast<int64_t>(sqlite3_last_insert_rowid(db_)) : 0;
         }
 
+        /// @brief Returns the number of rows modified by the most recent SQLite DML statement.
         [[nodiscard]] int64_t AffectedRows() const noexcept
         {
             return db_ ? static_cast<int64_t>(sqlite3_changes64(db_)) : 0;
         }
 
+        /// @brief Reports whether a table exists in the main or temp SQLite schema.
         [[nodiscard]] bool TableExists(std::string_view tableName) const
         {
             if (!db_)
@@ -587,6 +651,7 @@ namespace tessera
             return stmt->Step() == StepResult::Row;
         }
 
+        /// @brief Inspects column metadata for an existing table via PRAGMA table_info.
         [[nodiscard]] std::vector<ColumnInfo> InspectTableColumns(std::string_view tableName, bool isTemp) const
         {
             EnsureOpen("InspectTableColumns");
@@ -623,6 +688,7 @@ namespace tessera
             return columns;
         }
 
+        /// @brief Checks whether the main table has a non-partial UNIQUE index covering `columns`.
         [[nodiscard]] bool HasUniqueConstraintOn(std::string_view tableName,
                                                  const std::vector<std::string> &columns,
                                                  bool requireBinaryCollation) const
@@ -682,9 +748,12 @@ namespace tessera
         // SQLite-specific maintenance & diagnostics (accessed via db.Backend())
         // ---------------------------------------------------------------------
 
+        /// @brief Returns the raw sqlite3 connection handle.
         [[nodiscard]] sqlite3 *RawHandle() const noexcept { return db_; }
+        /// @brief Returns the filesystem path or URI used to open this SQLite connection.
         [[nodiscard]] const std::string &Uri() const noexcept { return uri_; }
 
+        /// @brief Triggers a passive WAL checkpoint flushing frames back to the main database file.
         void Checkpoint() const
         {
             EnsureOpen("WAL Checkpoint");
@@ -697,6 +766,7 @@ namespace tessera
             }
         }
 
+        /// @brief Rebuilds the SQLite database file and applies any configured auto_vacuum mode.
         void Vacuum()
         {
             EnsureOpen("VACUUM;");
@@ -707,6 +777,7 @@ namespace tessera
             ExecuteRaw("VACUUM;");
         }
 
+        /// @brief Reclaims up to `pages` freelist pages when auto_vacuum is Incremental (0 = all).
         void IncrementalVacuum(size_t pages = 0)
         {
             EnsureOpen("PRAGMA incremental_vacuum;");
@@ -723,6 +794,7 @@ namespace tessera
                                   : "PRAGMA incremental_vacuum(" + std::to_string(pages) + ");");
         }
 
+        /// @brief Releases unused SQLite page-cache memory back to the OS.
         void ReleaseMemory()
         {
             if (db_)
@@ -733,26 +805,33 @@ namespace tessera
             }
         }
 
+        /// @brief Returns the current SQLite auto_vacuum mode.
         [[nodiscard]] SqliteAutoVacuum GetAutoVacuum() const
         {
             return static_cast<SqliteAutoVacuum>(ScalarInt("PRAGMA auto_vacuum;"));
         }
 
+        /// @brief Returns the main database page size in bytes.
         [[nodiscard]] int64_t PageSize() const { return ScalarInt("PRAGMA main.page_size;"); }
+        /// @brief Returns the total number of pages in the main database file.
         [[nodiscard]] int64_t PageCount() const { return ScalarInt("PRAGMA main.page_count;"); }
+        /// @brief Returns the number of unused freelist pages in the main database file.
         [[nodiscard]] int64_t FreelistCount() const { return ScalarInt("PRAGMA freelist_count;"); }
 
+        /// @brief Returns bytes currently occupied by live pages (excluding freelist and WAL/SHM).
         [[nodiscard]] int64_t UsedSizeBytes() const
         {
             return ScalarInt("SELECT (page_count - freelist_count) * page_size "
                              "FROM pragma_page_count(), pragma_freelist_count(), pragma_page_size();");
         }
 
+        /// @brief Returns this connection's effective maximum main-database byte limit.
         [[nodiscard]] int64_t MaxSizeBytes() const
         {
             return ScalarInt("SELECT max_page_count * page_size FROM pragma_max_page_count(), pragma_page_size();");
         }
 
+        /// @brief Runs `PRAGMA quick_check` (or `integrity_check` when thorough is true).
         [[nodiscard]] bool VerifyIntegrity(std::vector<std::string> &errors, bool thorough = false) const
         {
             errors.clear();

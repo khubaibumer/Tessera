@@ -27,6 +27,16 @@ cmake --build build-cov --target tessera_coverage
 # HTML report: build-cov/coverage/index.html
 ```
 
+### Documentation (Doxygen)
+
+Every public class, concept, struct, enum, function, member, and macro under `include/tessera/` must carry `///` Doxygen comments. Build locally with warnings treated as errors:
+
+```bash
+cmake -B build-docs -DTESSERA_BUILD_DOCS=ON -DTESSERA_DOCS_WARN_AS_ERROR=ON -DTESSERA_BUILD_TESTS=OFF
+cmake --build build-docs --target tessera_docs
+# Output: build-docs/docs/html/index.html
+```
+
 ### Paired Benchmark
 
 ```bash

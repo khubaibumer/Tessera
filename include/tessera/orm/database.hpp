@@ -76,12 +76,14 @@ namespace tessera
     class Transaction
     {
     public:
+        /// @brief Begins an outer transaction or nested savepoint on db.
         explicit Transaction(Database<Driver> &db)
             : db_(&db)
         {
             db_->BeginTransaction(writeLock_, savepointName_);
         }
 
+        /// @brief Automatically rolls back the transaction or savepoint if not yet committed.
         ~Transaction()
         {
             if (!completed_ && db_ && db_->IsOpen())
@@ -96,11 +98,16 @@ namespace tessera
             }
         }
 
+        /// @brief Transaction is non-copyable.
         Transaction(const Transaction &) = delete;
+        /// @brief Transaction is non-copy-assignable.
         Transaction &operator=(const Transaction &) = delete;
+        /// @brief Transaction is non-movable.
         Transaction(Transaction &&) = delete;
+        /// @brief Transaction is non-move-assignable.
         Transaction &operator=(Transaction &&) = delete;
 
+        /// @brief Commits this transaction or releases its savepoint.
         void Commit()
         {
             if (!completed_ && db_)
@@ -114,6 +121,7 @@ namespace tessera
             }
         }
 
+        /// @brief Rolls back this transaction or rolls back to its savepoint.
         void Rollback()
         {
             if (!completed_ && db_)
@@ -127,6 +135,7 @@ namespace tessera
             }
         }
 
+        /// @brief Returns true when this guard represents a nested SAVEPOINT inside an outer transaction.
         [[nodiscard]] bool IsNested() const noexcept { return !savepointName_.empty(); }
 
     private:
@@ -141,10 +150,15 @@ namespace tessera
     class Database
     {
     public:
+        /// @brief Concrete storage driver policy type.
         using driver_type = Driver;
+        /// @brief SQL dialect policy associated with Driver.
         using dialect_type = typename Driver::dialect_type;
+        /// @brief Driver-specific writable options type.
         using options_type = typename Driver::options_type;
+        /// @brief Driver-specific read-only options type.
         using read_only_options_type = typename Driver::read_only_options_type;
+        /// @brief Callable executed by the background asynchronous writer thread.
         using WriteTask = std::function<void(Database<Driver> &)>;
 
         /// @brief Opens a writable database connection using the configured Driver policy.
@@ -157,11 +171,16 @@ namespace tessera
             StartAsyncWorker();
         }
 
+        /// @brief Stops the async writer, clears pooled statements, and closes the database connection.
         ~Database() { Close(); }
 
+        /// @brief Database is non-copyable.
         Database(const Database &) = delete;
+        /// @brief Database is non-copy-assignable.
         Database &operator=(const Database &) = delete;
+        /// @brief Database is non-movable.
         Database(Database &&) = delete;
+        /// @brief Database is non-move-assignable.
         Database &operator=(Database &&) = delete;
 
         /// @brief Stops background async writes, shuts down the statement pool, and closes the driver.
@@ -173,19 +192,27 @@ namespace tessera
             driver_.Close();
         }
 
+        /// @brief Returns true when the underlying backend connection is open.
         [[nodiscard]] bool IsOpen() const noexcept { return driver_.IsOpen(); }
+        /// @brief Returns true when the connection was opened in read-only mode.
         [[nodiscard]] bool IsReadOnly() const noexcept { return driver_.IsReadOnly(); }
+        /// @brief Returns the filesystem path or connection URI used to open this database.
         [[nodiscard]] const std::string &Uri() const noexcept { return uri_; }
+        /// @brief Returns the engine-agnostic CoreOptions snapshot for this connection.
         [[nodiscard]] const CoreOptions &Options() const noexcept { return coreOptions_; }
 
         /// @brief Direct zero-cost access to the concrete backend driver for engine-specific operations
         ///        (e.g., SQLite Checkpoint/Vacuum/VerifyIntegrity or MockDriver inspection).
         [[nodiscard]] Driver &Backend() noexcept { return driver_; }
+        /// @brief Const access to the concrete backend driver.
         [[nodiscard]] const Driver &Backend() const noexcept { return driver_; }
 
+        /// @brief Returns the most recently generated auto-increment row identifier on this connection.
         [[nodiscard]] int64_t LastInsertRowId() const noexcept { return driver_.LastInsertRowId(); }
+        /// @brief Returns the number of rows modified by the most recent statement.
         [[nodiscard]] int64_t AffectedRows() const noexcept { return driver_.AffectedRows(); }
 
+        /// @brief Clears idle cached prepared statements to reclaim memory.
         void ClearStatementPool() const
         {
             auto lock = LockWrite();
@@ -215,12 +242,14 @@ namespace tessera
         // Locking & Transactions
         // ---------------------------------------------------------------------
 
+        /// @brief Returns true when the calling thread owns an active outer transaction on this database.
         [[nodiscard]] bool IsTransactionOwner() const noexcept
         {
             const auto &owned = detail::ThreadOwnedTransactions();
             return std::find(owned.begin(), owned.end(), static_cast<const void *>(this)) != owned.end();
         }
 
+        /// @brief Acquires a shared reader lock unless the current thread already owns a transaction.
         [[nodiscard]] std::shared_lock<detail::WriterPreferringSharedMutex> LockRead() const
         {
             if constexpr (!Driver::kRequiresConnectionLock)
@@ -234,6 +263,7 @@ namespace tessera
             return std::shared_lock<detail::WriterPreferringSharedMutex>(rwMutex_);
         }
 
+        /// @brief Acquires an exclusive writer lock unless the current thread already owns a transaction.
         [[nodiscard]] std::unique_lock<detail::WriterPreferringSharedMutex> LockWrite() const
         {
             if constexpr (!Driver::kRequiresConnectionLock)
@@ -247,11 +277,13 @@ namespace tessera
             return std::unique_lock<detail::WriterPreferringSharedMutex>(rwMutex_);
         }
 
+        /// @brief Starts an RAII transaction or nested savepoint scoped to the caller.
         [[nodiscard]] Transaction<Driver> ThisTransaction()
         {
             return Transaction<Driver>(*this);
         }
 
+        /// @brief Runs one or more callables inside a single transaction, committing on success or rolling back on throw.
         template <typename... Callables>
         void MakeTransaction(Callables &&...callables)
         {
@@ -272,12 +304,14 @@ namespace tessera
         // Statement & Raw Execution
         // ---------------------------------------------------------------------
 
+        /// @brief Executes a raw SQL string under the database write lock.
         void ExecRaw(std::string_view sql)
         {
             auto lock = LockWrite();
             driver_.ExecuteRaw(sql);
         }
 
+        /// @brief Leases a prepared statement from the bounded per-connection statement pool.
         [[nodiscard]] detail::PooledStatement<Driver> AcquireStatement(std::string_view sql) const
         {
             if (!driver_.IsOpen())
@@ -291,6 +325,8 @@ namespace tessera
         // Schema Lifecycle
         // ---------------------------------------------------------------------
 
+        /// @brief Creates the main table, indexes, and optional shared-sequence counter for T idempotently,
+        ///        validating existing schema metadata against TESSERA_TABLE.
         template <MappedTable T>
         void Initialize()
         {
@@ -319,6 +355,7 @@ namespace tessera
             }
         }
 
+        /// @brief Creates a session-local temporary table and its indexes for T idempotently.
         template <MappedTable T>
         void InitializeTemp()
         {
@@ -333,6 +370,7 @@ namespace tessera
             }
         }
 
+        /// @brief Drops the main table for T if it exists.
         template <MappedTable T>
         void DropTable()
         {
@@ -340,6 +378,7 @@ namespace tessera
             driver_.ExecuteRaw(dialect_type::DropTableSql(TableTraits<T>::name, false));
         }
 
+        /// @brief Drops the temporary table for T if it exists.
         template <MappedTable T>
         void DropTempTable()
         {
@@ -348,12 +387,14 @@ namespace tessera
             driver_.ExecuteRaw(dialect_type::DropTableSql(TableTraits<T>::name, true));
         }
 
+        /// @brief Checks whether a table with the given SQL name exists.
         [[nodiscard]] bool TableExists(std::string_view tableName) const
         {
             auto lock = LockRead();
             return driver_.TableExists(tableName);
         }
 
+        /// @brief Checks whether the mapped table for T exists.
         template <MappedTable T>
         [[nodiscard]] bool TableExists() const
         {
@@ -364,6 +405,7 @@ namespace tessera
         // Bounded MPSC Asynchronous Write Queue
         // ---------------------------------------------------------------------
 
+        /// @brief Enqueues a write task onto the bounded background MPSC writer queue.
         void EnqueueTask(WriteTask task)
         {
             if (driver_.IsReadOnly())
@@ -389,12 +431,15 @@ namespace tessera
             asyncCvNotEmpty_.notify_one();
         }
 
+        /// @brief Enqueues a single row for asynchronous background insertion.
         template <MappedTable T>
         void InsertAsync(T item, bool isTemp = false);
 
+        /// @brief Enqueues a batch of rows for asynchronous background insertion.
         template <MappedTable T>
         void InsertAsync(std::vector<T> items, bool isTemp = false);
 
+        /// @brief Blocks until all queued asynchronous writes up to this point have committed, rethrowing worker errors.
         void FlushAsync()
         {
             std::unique_lock<std::mutex> lock(asyncMutex_);
@@ -426,6 +471,7 @@ namespace tessera
             }
         }
 
+        /// @brief Returns the number of queued asynchronous write tasks not yet drained.
         [[nodiscard]] size_t PendingAsyncCount() const
         {
             std::lock_guard<std::mutex> lock(asyncMutex_);
@@ -436,18 +482,23 @@ namespace tessera
         // Table, Join & UnionAll Accessors (defined in table.hpp / join_builder.hpp / union_all_builder.hpp)
         // ---------------------------------------------------------------------
 
+        /// @brief Returns a Table handle targeting the main schema for mapped type T.
         template <MappedTable T>
         tessera::Table<T, Driver> Table();
 
+        /// @brief Returns a Table handle targeting the temporary schema for mapped type T.
         template <MappedTable T>
         tessera::Table<T, Driver> TempTable();
 
+        /// @brief Starts an INNER JOIN between two mapped tables on the specified key columns.
         template <MappedTable T1, MappedTable T2, typename M1, typename M2>
         [[nodiscard]] auto Join(M1 T1::*m1, M2 T2::*m2);
 
+        /// @brief Starts a LEFT JOIN between two mapped tables on the specified key columns.
         template <MappedTable T1, MappedTable T2, typename M1, typename M2>
         [[nodiscard]] auto LeftJoin(M1 T1::*m1, M2 T2::*m2);
 
+        /// @brief Combines two or more Select projections from this database into a heterogeneous variant stream.
         template <typename... Projections>
         [[nodiscard]] auto UnionAll(Projections... projections);
 

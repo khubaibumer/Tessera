@@ -22,18 +22,24 @@ namespace tessera
     /// @brief Result of stepping a prepared statement forward by one row.
     enum class StepResult
     {
-        Row,
-        Done
+        Row,  ///< A result row is available and may be read via Reader().
+        Done  ///< Statement execution completed with no further rows.
     };
 
     /// @brief Engine-neutral column schema metadata returned by Driver::InspectTableColumns.
     struct ColumnInfo
     {
+        /// @brief Column name as reported by the database engine.
         std::string name;
+        /// @brief Declared SQL column type name (e.g. "INTEGER", "BIGINT", "VARCHAR(255)").
         std::string declaredType;
+        /// @brief True when the column carries a NOT NULL constraint.
         bool notNull = false;
-        int primaryKeyOrder = 0; // 0 = not part of PK; 1..N = position in PK
+        /// @brief 0 if not part of the primary key; 1..N indicating position in a primary key.
+        int primaryKeyOrder = 0;
+        /// @brief True when the column is database-generated auto-increment / identity.
         bool autoIncrement = false;
+        /// @brief Collation name reported by the engine (e.g. "BINARY").
         std::string collation;
     };
 

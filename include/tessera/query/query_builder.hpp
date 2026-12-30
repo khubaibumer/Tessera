@@ -25,16 +25,19 @@ namespace tessera
     /// @brief Sort direction for ORDER BY clauses.
     enum class SortOrder
     {
-        Ascending,
-        Descending
+        Ascending,  ///< SQL ASC ordering.
+        Descending  ///< SQL DESC ordering.
     };
 
     /// @brief Aggregate function descriptor for SELECT projections.
     template <typename Class, typename MemberType>
     struct AggregateExpr
     {
+        /// @brief SQL aggregate function name (e.g., "SUM", "AVG", "MIN", "MAX", "COUNT").
         const char *function{};
+        /// @brief Member pointer identifying the aggregated column.
         MemberType Class::*member;
+        /// @brief True when DISTINCT is applied to the column values.
         bool distinct = false;
     };
 
@@ -43,54 +46,65 @@ namespace tessera
     {
     };
 
+    /// @brief Creates a `SUM(col)` aggregate projection descriptor.
     template <typename Class, typename MemberType>
     [[nodiscard]] constexpr auto AggSum(MemberType Class::*member) noexcept
     {
         return AggregateExpr<Class, MemberType>{"SUM", member, false};
     }
 
+    /// @brief Creates an `AVG(col)` aggregate projection descriptor.
     template <typename Class, typename MemberType>
     [[nodiscard]] constexpr auto AggAvg(MemberType Class::*member) noexcept
     {
         return AggregateExpr<Class, MemberType>{"AVG", member, false};
     }
 
+    /// @brief Creates a `MIN(col)` aggregate projection descriptor.
     template <typename Class, typename MemberType>
     [[nodiscard]] constexpr auto AggMin(MemberType Class::*member) noexcept
     {
         return AggregateExpr<Class, MemberType>{"MIN", member, false};
     }
 
+    /// @brief Creates a `MAX(col)` aggregate projection descriptor.
     template <typename Class, typename MemberType>
     [[nodiscard]] constexpr auto AggMax(MemberType Class::*member) noexcept
     {
         return AggregateExpr<Class, MemberType>{"MAX", member, false};
     }
 
+    /// @brief Creates a `COUNT(col)` aggregate projection descriptor.
     template <typename Class, typename MemberType>
     [[nodiscard]] constexpr auto AggCount(MemberType Class::*member) noexcept
     {
         return AggregateExpr<Class, MemberType>{"COUNT", member, false};
     }
 
+    /// @brief Creates a `COUNT(DISTINCT col)` aggregate projection descriptor.
     template <typename Class, typename MemberType>
     [[nodiscard]] constexpr auto AggCountDistinct(MemberType Class::*member) noexcept
     {
         return AggregateExpr<Class, MemberType>{"COUNT", member, true};
     }
 
+    /// @brief Creates a `COUNT(*)` aggregate projection descriptor.
     [[nodiscard]] constexpr CountAllExpr AggCount() noexcept { return {}; }
 
     /// @brief Assignment descriptor for filtered UPDATE queries.
     template <typename Class, typename MemberType, typename Value>
     struct SetExpr
     {
+        /// @brief Target column being assigned.
         ColumnExpr<Class, MemberType> column;
+        /// @brief Value bound to the assignment placeholder.
         Value value;
 
+        /// @brief Column expression type used for compile-time ownership verification.
         using column_type = ColumnExpr<Class, MemberType>;
     };
 
+    /// @brief Creates an UPDATE assignment expression from a ColumnExpr and value.
     template <typename Class, typename MemberType, typename Value>
     [[nodiscard]] auto Set(ColumnExpr<Class, MemberType> column, Value &&value)
     {
@@ -98,6 +112,7 @@ namespace tessera
         return SetExpr<Class, MemberType, Stored>{column, Stored(std::forward<Value>(value))};
     }
 
+    /// @brief Creates an UPDATE assignment expression from a member pointer and value.
     template <typename Class, typename MemberType, typename Value>
     [[nodiscard]] auto Set(MemberType Class::*member, Value &&value)
     {
