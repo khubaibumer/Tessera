@@ -8,7 +8,7 @@
 
 **Zero-overhead, pure C++20 multi-engine SQL ORM — SQLite by default, extensible to PostgreSQL and custom backends via compile-time policies.**
 
-**API reference:** <https://khubaibumer.github.io/Tessera/> · **Best Practices Guide:** [docs/best_practices.md](docs/best_practices.md)
+**API reference:** <https://khubaibumer.github.io/Tessera/> · **Feature List:** [docs/features.md](docs/features.md) · **Best Practices Guide:** [docs/best_practices.md](docs/best_practices.md)
 
 Tessera delivers near-1.0x performance parity with hand-written C database APIs by combining C++20 concepts, CRTP expression trees, template metaprogramming, static SQL shape caching, and bounded statement pooling—with **zero mandatory third-party header dependencies** (no Boost, no Poco, no `fmt`, no `magic_enum` required).
 

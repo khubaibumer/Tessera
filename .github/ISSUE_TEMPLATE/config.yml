@@ -1,0 +1,14 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Feature List & Roadmap
+    url: https://github.com/khubaibumer/Tessera/blob/main/docs/features.md
+    about: Check all supported features and out-of-scope roadmap candidates before opening a request.
+  - name: Best Practices Guide
+    url: https://github.com/khubaibumer/Tessera/blob/main/docs/best_practices.md
+    about: Guidance on performance, concurrency, schema design, and multi-engine usage.
+  - name: API Reference (Doxygen)
+    url: https://khubaibumer.github.io/Tessera/
+    about: Browse the full generated C++20 API documentation.
+  - name: Commercial & Enterprise Licensing
+    url: https://github.com/khubaibumer/Tessera/blob/main/LICENSING.md
+    about: Information on Commercial/Enterprise editions, custom drivers, and priority support.

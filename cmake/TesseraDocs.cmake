@@ -63,6 +63,7 @@ endif()
 doxygen_add_docs(tessera_docs
     "${CMAKE_CURRENT_SOURCE_DIR}/include/tessera"
     "${CMAKE_CURRENT_SOURCE_DIR}/README.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/features.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/best_practices.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSING.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/CONTRIBUTING.md"

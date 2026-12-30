@@ -1,0 +1,77 @@
+name: Feature Request
+description: Propose a new feature, SQL capability, or database driver for Tessera
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for proposing a new feature for **Tessera**!
+        Before submitting, please check the [Feature List](https://github.com/khubaibumer/Tessera/blob/main/docs/features.md) and existing issues to avoid duplicates.
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / Use Case
+      description: Describe the problem or workload you are trying to solve and any workaround you currently use.
+      placeholder: "Example: I need to filter grouped aggregates with a HAVING clause without dropping down to ExecRaw."
+    validations:
+      required: true
+
+  - type: textarea
+    id: proposed_api
+    attributes:
+      label: Proposed C++20 API & Expected SQL
+      description: Sketch how you envision calling this feature in C++ and the SQL it should generate.
+      render: cpp
+      placeholder: |
+        // Proposed C++ usage:
+        // auto rows = db.Table<Order>().GroupBy(&Order::customerId).Having(...).Select(...).As<Summary>();
+        //
+        // Expected SQL:
+        // SELECT ... FROM "orders" GROUP BY "customer_id" HAVING ...;
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: engines
+    attributes:
+      label: Target Database Engines
+      description: Which backends should support this feature?
+      options:
+        - label: SQLite 3 (default)
+        - label: PostgreSQL (opt-in)
+        - label: MySQL / MariaDB (opt-in)
+        - label: Custom / New database driver
+        - label: Engine-agnostic / Core ORM
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Schema / DDL / Constraints
+        - Type Bindings / Codecs
+        - CRUD / Upsert / Transactions
+        - Query / Join / Union DSL
+        - Concurrency / AsyncWriter / ReadOnlyDatabase
+        - Driver / Dialect
+        - Build / CMake / Packaging / Docs
+    validations:
+      required: true
+
+  - type: textarea
+    id: constraints
+    attributes:
+      label: Performance, Zero-Overhead & Compatibility Considerations
+      description: Note any compile-time guarantees, embedded/memory constraints, or breaking-change risks.
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: willingness
+    attributes:
+      label: Contribution
+      options:
+        - label: I have checked docs/features.md and existing issues
+        - label: I would be interested in submitting a PR for this feature
