@@ -4,7 +4,7 @@
 /// @file foreign_key_traits.hpp
 /// @brief Zero-overhead compile-time foreign key discovery and normalization helpers.
 
-#include "../core/metadata.hpp"
+#include "core/metadata.hpp"
 
 #include <cstddef>
 #include <string>

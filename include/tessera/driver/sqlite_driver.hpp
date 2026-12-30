@@ -4,11 +4,11 @@
 /// @file sqlite_driver.hpp
 /// @brief Zero-overhead SQLite 3 storage driver (default Tessera backend).
 
-#include "../core/error.hpp"
-#include "../core/options.hpp"
-#include "../core/wire_concepts.hpp"
-#include "../dialect/sqlite_dialect.hpp"
-#include "driver_concepts.hpp"
+#include "core/error.hpp"
+#include "core/options.hpp"
+#include "core/wire_concepts.hpp"
+#include "dialect/sqlite_dialect.hpp"
+#include "driver/driver_concepts.hpp"
 
 #include <array>
 #include <chrono>

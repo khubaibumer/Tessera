@@ -4,8 +4,8 @@
 /// @file metadata.hpp
 /// @brief Zero-overhead compile-time table, column, constraint, and sequence metadata (pure C++20).
 
-#include "field_codec.hpp"
-#include "tmp.hpp"
+#include "core/field_codec.hpp"
+#include "core/tmp.hpp"
 
 #include <cstdint>
 #include <optional>

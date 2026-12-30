@@ -111,9 +111,12 @@ Any custom SQL backend can be plugged in without modifying Tessera by implementi
   - Variadic `db.From<T1>().InnerJoin<T2>(...).LeftJoin<T3>(...)` chains across arbitrary numbers of tables, plus `db.Join<T1, T2>(...)` / `db.LeftJoin<T1, T2>(...)` and `table.InnerJoin` / `table.LeftJoin`.
   - Compile-time FK-inferred joins (`db.Join<T1, T2>()`, `db.From<T1>().InnerJoin<T2>().LeftJoin<T3>()`) automatically build single or composite `ON` clauses from `TESSERA_FOREIGN_KEY` metadata.
   - Supports cross-table `.Where(...)` (chainable), `.OrderBy(...)`, `.Limit(...)`, `.Offset(...)`, `.Count()`, `.Exists()`, and `.Select(...).As<DTO>()` with `std::optional` extraction for nullable `LEFT JOIN` columns.
-- **Zero-Overhead Relationship Helpers & Batched Preload**:
+- **Zero-Overhead Relationship Helpers, Object-Graph Hydration & Many-to-Many**:
   - `db.FindRelated<Child>(parent)` (1-to-many) and `db.FindParent<Parent>(child)` (many-to-1, zero SQL when nullable FK is `std::nullopt`) with automatic single/composite FK discovery and explicit disambiguation overloads for multi-FK schemas.
   - N+1-free `db.Preload<Child>(parents)` and `db.PreloadParents<Parent>(children)` batch-fetching related rows in chunked queries across SQLite, PostgreSQL, and MySQL (also available on `ReadOnlyDatabase`).
+  - **Atomic Parent + Child Graph Writes**: `db.WriteWithChildren` / `db.StageWithChildren` and `db.WriteGraph` / `db.StageGraph` (both `WithChildren(...)` sibling groups and recursive `Loaded<T, ...>` trees) insert parents, populate generated keys, stamp child FKs (single & composite), and persist children atomically in one transaction.
+  - **Eager Multi-Level Tree Hydration**: `db.LoadGraph(parents, Include<Child>(Include<Grandchild>()), IncludeOn(...))` hydrates pure value-type `Loaded<T, ...>` trees in 1 query per branch (zero N+1, no DB pointers, thread-safe, available on `ReadOnlyDatabase`).
+  - **Many-to-Many Join-Table Helpers**: `db.FindRelatedThrough<Target, JoinTable>(src)`, `db.PreloadThrough<Target, JoinTable>(sources)` (1-query batched JOIN, available on `ReadOnlyDatabase`), and atomic `db.Link` / `db.Unlink` / `db.SyncLinks` (plus `Stage*` variants).
 - **Heterogeneous `UNION ALL`**:
   - `db.UnionAll(proj1, proj2, ...).OrderBy<ColPos>(dir).Limit(n).Offset(m).As<std::variant<DTO1, DTO2, ...>>()` with monotonic cross-branch parameter numbering on PostgreSQL.
 - **Large key-set filtering**:
@@ -158,7 +161,7 @@ The following capabilities are **not** currently implemented and are good candid
 - **Additional SQL clauses**: `HAVING`, `DISTINCT` on full-row queries, `RIGHT JOIN` / `FULL OUTER JOIN`, window functions (`OVER (...)`), subqueries / CTE builder DSL, and aliased self-joins.
 - **Engine-specific extensions**: SQLite FTS5 full-text search helpers, JSON1/JSONB path operators, PostgreSQL `COPY` bulk ingestion, and MySQL multi-row `VALUES (...), (...)` bulk insert syntax.
 - **Additional drivers**: DuckDB, ODBC, Microsoft SQL Server (TDS), or Oracle backends.
-- **Full ORM object-graph hydration & cascading graph writes**: Embedded `HasMany`/`BelongsTo` wrappers on domain structs, many-to-many join-table hydration, and transactional parent+child `WriteGraph` helpers (Tessera intentionally keeps domain structs pure value types and provides explicit `FindRelated`/`Preload` + multi-table joins instead).
+- **Intentionally avoided anti-patterns**: Lazy-loading proxy fields inside model structs (lifetime & N+1 hazards) and Identity Map / implicit dirty-tracking session caches (heap overhead incompatible with ~1.0x raw C parity).
 
 ---
 

@@ -4,8 +4,8 @@
 /// @file dialect_concepts.hpp
 /// @brief Zero-overhead compile-time SQL dialect policy concept for multi-engine support.
 
-#include "../core/metadata.hpp"
-#include "../core/wire_concepts.hpp"
+#include "core/metadata.hpp"
+#include "core/wire_concepts.hpp"
 
 #include <concepts>
 #include <cstddef>

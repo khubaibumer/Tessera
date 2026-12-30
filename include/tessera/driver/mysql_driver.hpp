@@ -8,11 +8,11 @@
 #    error "MysqlDriver is opt-in. Enable CMake option -DTESSERA_ENABLE_MYSQL=ON (and link MySQL/MariaDB client library)."
 #endif
 
-#include "../core/error.hpp"
-#include "../core/wire_concepts.hpp"
-#include "../dialect/mysql_dialect.hpp"
-#include "driver_concepts.hpp"
-#include "mysql_wire.hpp"
+#include "core/error.hpp"
+#include "core/wire_concepts.hpp"
+#include "dialect/mysql_dialect.hpp"
+#include "driver/driver_concepts.hpp"
+#include "driver/mysql_wire.hpp"
 
 #include <cstddef>
 #include <cstdint>

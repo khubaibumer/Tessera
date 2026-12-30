@@ -4,9 +4,9 @@
 /// @file relations.hpp
 /// @brief Zero-overhead foreign-key relationship lookups (FindRelated, FindParent) and batched N+1-free Preload.
 
-#include "../dialect/sql_builder.hpp"
-#include "../orm/database.hpp"
-#include "../schema/foreign_key_traits.hpp"
+#include "dialect/sql_builder.hpp"
+#include "orm/database.hpp"
+#include "schema/foreign_key_traits.hpp"
 
 #include <algorithm>
 #include <array>

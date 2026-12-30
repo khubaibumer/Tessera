@@ -4,8 +4,8 @@
 /// @file union_all_builder.hpp
 /// @brief Heterogeneous UNION ALL builder materializing into std::variant<...> with global ORDER BY & pagination.
 
-#include "../dialect/sql_builder.hpp"
-#include "query_builder.hpp"
+#include "dialect/sql_builder.hpp"
+#include "query/query_builder.hpp"
 
 #include <array>
 #include <cstddef>

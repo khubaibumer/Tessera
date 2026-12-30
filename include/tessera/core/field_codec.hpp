@@ -4,9 +4,9 @@
 /// @file field_codec.hpp
 /// @brief Zero-overhead, opt-in per-field codecs (custom callables and enum-to-TEXT).
 
-#include "error.hpp"
-#include "tmp.hpp"
-#include "type_binding.hpp"
+#include "core/error.hpp"
+#include "core/tmp.hpp"
+#include "core/type_binding.hpp"
 
 #include <array>
 #include <concepts>

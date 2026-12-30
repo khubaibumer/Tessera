@@ -4,14 +4,14 @@
 /// @file table.hpp
 /// @brief Zero-overhead, dialect-aware Table<T, Driver> CRUD, lookup, and Upsert interface.
 
-#include "../core/metadata.hpp"
-#include "../dialect/sql_builder.hpp"
-#include "../query/expression.hpp"
-#include "../query/join_builder.hpp"
-#include "../query/query_builder.hpp"
-#include "../schema/schema_generator.hpp"
-#include "../schema/shared_sequence.hpp"
-#include "database.hpp"
+#include "core/metadata.hpp"
+#include "dialect/sql_builder.hpp"
+#include "query/expression.hpp"
+#include "query/join_builder.hpp"
+#include "query/query_builder.hpp"
+#include "schema/schema_generator.hpp"
+#include "schema/shared_sequence.hpp"
+#include "orm/database.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1048,6 +1048,12 @@ namespace tessera
             return sig;
         }
 
+        static std::string ColumnsSetSignature(std::vector<std::string> cols)
+        {
+            std::sort(cols.begin(), cols.end());
+            return ColumnsSignature(cols);
+        }
+
         template <typename... MemberTypes>
         static std::vector<std::string> ResolveConflictColumns(const ConflictTarget<T, MemberTypes...> &target)
         {
@@ -1068,32 +1074,46 @@ namespace tessera
                 throw std::invalid_argument("Conflict target requires at least one column");
             }
 
-            const std::string requested = ColumnsSignature(cols);
-            bool valid = false;
+            const std::string requestedSet = ColumnsSetSignature(cols);
 
             if (cols.size() == 1)
             {
+                bool found = false;
                 detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
                 {
                     if (((field.flags & (UNIQUE | PRIMARY_KEY | AUTOINCREMENT)) != 0) && cols.front() == field.name)
                     {
-                        valid = true;
+                        found = true;
                     }
                 });
-            }
-            for (const auto &uniqueSet : detail::SchemaGenerator<T, dialect_type>::UniqueColumns())
-            {
-                if (ColumnsSignature(uniqueSet) == requested)
+                if (found)
                 {
-                    valid = true;
-                    break;
+                    return cols;
                 }
             }
-            if (!valid)
+
+            std::vector<std::string> pkCols;
+            detail::ForEach(TableTraits<T>::fields, [&](const auto &field)
             {
-                throw std::invalid_argument("Conflict target must match a declared UNIQUE constraint or primary key");
+                if ((field.flags & (PRIMARY_KEY | AUTOINCREMENT)) != 0)
+                {
+                    pkCols.emplace_back(field.name);
+                }
+            });
+            if (!pkCols.empty() && ColumnsSetSignature(pkCols) == requestedSet)
+            {
+                return pkCols;
             }
-            return cols;
+
+            for (const auto &uniqueSet : detail::SchemaGenerator<T, dialect_type>::UniqueColumns())
+            {
+                if (ColumnsSetSignature(uniqueSet) == requestedSet)
+                {
+                    return uniqueSet;
+                }
+            }
+
+            throw std::invalid_argument("Conflict target must match a declared UNIQUE constraint or primary key");
         }
 
         // ---------------------------------------------------------------------

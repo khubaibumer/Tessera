@@ -4,9 +4,9 @@
 /// @file query_builder.hpp
 /// @brief Zero-overhead, dialect-aware QueryBuilder, Aggregates, Filtered Update/Delete, and Projections.
 
-#include "../dialect/sql_builder.hpp"
-#include "../orm/database.hpp"
-#include "expression.hpp"
+#include "dialect/sql_builder.hpp"
+#include "orm/database.hpp"
+#include "query/expression.hpp"
 
 #include <array>
 #include <cstddef>

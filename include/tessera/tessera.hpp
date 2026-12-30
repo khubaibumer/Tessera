@@ -35,8 +35,9 @@
 #include "schema/schema_generator.hpp"
 #include "schema/shared_sequence.hpp"
 
-// 5. Expressions, query builders & foreign-key relations
+// 5. Expressions, query builders, foreign-key relations & object graphs
 #include "query/expression.hpp"
+#include "query/graph.hpp"
 #include "query/join_builder.hpp"
 #include "query/query_builder.hpp"
 #include "query/relations.hpp"

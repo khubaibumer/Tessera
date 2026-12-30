@@ -4,8 +4,8 @@
 /// @file async_writer.hpp
 /// @brief Fire-and-forget asynchronous batch writer over Database<Driver>'s bounded MPSC queue.
 
-#include "database.hpp"
-#include "table.hpp"
+#include "orm/database.hpp"
+#include "orm/table.hpp"
 
 #include <cstddef>
 #include <utility>

@@ -4,11 +4,11 @@
 /// @file join_builder.hpp
 /// @brief Zero-overhead type-safe variadic multi-table INNER/LEFT JOIN builder with FK inference and DTO projections.
 
-#include "../dialect/sql_builder.hpp"
-#include "../orm/database.hpp"
-#include "../schema/foreign_key_traits.hpp"
-#include "expression.hpp"
-#include "query_builder.hpp"
+#include "dialect/sql_builder.hpp"
+#include "orm/database.hpp"
+#include "schema/foreign_key_traits.hpp"
+#include "query/expression.hpp"
+#include "query/query_builder.hpp"
 
 #include <cstddef>
 #include <cstdint>

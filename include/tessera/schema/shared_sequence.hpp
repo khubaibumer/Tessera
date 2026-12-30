@@ -4,8 +4,8 @@
 /// @file shared_sequence.hpp
 /// @brief Dialect-portable cross-table monotonic primary key sequence support.
 
-#include "../core/metadata.hpp"
-#include "../dialect/sql_builder.hpp"
+#include "core/metadata.hpp"
+#include "dialect/sql_builder.hpp"
 
 #include <cctype>
 #include <stdexcept>

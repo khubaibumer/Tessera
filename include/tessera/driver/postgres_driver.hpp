@@ -8,11 +8,11 @@
 #    error "PostgresDriver is opt-in. Enable CMake option -DTESSERA_ENABLE_POSTGRES=ON (and link PostgreSQL::PostgreSQL)."
 #endif
 
-#include "../core/error.hpp"
-#include "../core/wire_concepts.hpp"
-#include "../dialect/postgres_dialect.hpp"
-#include "driver_concepts.hpp"
-#include "postgres_wire.hpp"
+#include "core/error.hpp"
+#include "core/wire_concepts.hpp"
+#include "dialect/postgres_dialect.hpp"
+#include "driver/driver_concepts.hpp"
+#include "driver/postgres_wire.hpp"
 
 #include <atomic>
 #include <charconv>

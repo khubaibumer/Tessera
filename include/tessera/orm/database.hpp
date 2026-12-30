@@ -4,17 +4,17 @@
 /// @file database.hpp
 /// @brief Zero-overhead, driver-parameterized Database<Driver> and nested Transaction<Driver>.
 
-#include "../core/error.hpp"
-#include "../core/locking.hpp"
-#include "../core/metadata.hpp"
-#include "../core/options.hpp"
-#include "../driver/driver_concepts.hpp"
-#include "../driver/statement_pool.hpp"
-#include "../schema/schema_generator.hpp"
-#include "../schema/shared_sequence.hpp"
+#include "core/error.hpp"
+#include "core/locking.hpp"
+#include "core/metadata.hpp"
+#include "core/options.hpp"
+#include "driver/driver_concepts.hpp"
+#include "driver/statement_pool.hpp"
+#include "schema/schema_generator.hpp"
+#include "schema/shared_sequence.hpp"
 
 #if defined(TESSERA_HAS_SQLITE)
-#    include "../driver/sqlite_driver.hpp"
+#    include "driver/sqlite_driver.hpp"
 #endif
 
 #include <algorithm>
@@ -57,6 +57,9 @@ namespace tessera
     template <DatabaseDriverConcept Driver>
     class ReadOnlyDatabase;
 #endif
+
+    template <MappedTable T, typename... ChildNodes>
+    struct Loaded;
 
     namespace detail
     {
@@ -551,6 +554,84 @@ namespace tessera
         [[nodiscard]] std::vector<std::optional<Parent>> PreloadParents(const std::vector<Child> &children,
                                                                         ChildMember Child::*fkMember,
                                                                         ParentMember Parent::*refMember);
+
+        /// @brief Stages a parent row, stamps its key onto `children`, and stages all children (no transaction started).
+        template <MappedTable Parent, MappedTable Child>
+        void StageWithChildren(Parent &parent, std::vector<Child> &children);
+
+        /// @brief Stages a parent row and `children` using explicitly specified foreign key columns.
+        template <MappedTable Parent, MappedTable Child, typename ChildMember, typename ParentMember>
+        void StageWithChildren(Parent &parent,
+                               std::vector<Child> &children,
+                               ChildMember Child::*fkMember,
+                               ParentMember Parent::*refMember);
+
+        /// @brief Atomically inserts `parent`, stamps its key onto `children`, and inserts all children in one transaction.
+        template <MappedTable Parent, MappedTable Child>
+        void WriteWithChildren(Parent &parent, std::vector<Child> &children);
+
+        /// @brief Atomically inserts `parent` and `children` using explicitly specified foreign key columns.
+        template <MappedTable Parent, MappedTable Child, typename ChildMember, typename ParentMember>
+        void WriteWithChildren(Parent &parent,
+                               std::vector<Child> &children,
+                               ChildMember Child::*fkMember,
+                               ParentMember Parent::*refMember);
+
+        /// @brief Stages `parent` and one or more WithChildren(...) child groups without starting a transaction.
+        template <MappedTable Parent, typename... ChildGroups>
+        void StageGraph(Parent &parent, ChildGroups &&...groups);
+
+        /// @brief Atomically inserts `parent` and one or more WithChildren(...) child groups in a single transaction.
+        template <MappedTable Parent, typename... ChildGroups>
+        void WriteGraph(Parent &parent, ChildGroups &&...groups);
+
+        /// @brief Recursively stages a multi-level Loaded<T, ...> tree without starting a transaction.
+        template <MappedTable T, typename... ChildNodes>
+        void StageGraph(Loaded<T, ChildNodes...> &node);
+
+        /// @brief Atomically inserts a multi-level Loaded<T, ...> tree in a single transaction.
+        template <MappedTable T, typename... ChildNodes>
+        void WriteGraph(Loaded<T, ChildNodes...> &node);
+
+        /// @brief Eagerly hydrates a multi-level value tree for `parents` with zero N+1 queries (1 query per branch).
+        template <MappedTable Parent, typename... Includes>
+        [[nodiscard]] auto LoadGraph(const std::vector<Parent> &parents, Includes... includes);
+
+        /// @brief Eagerly hydrates a multi-level value tree rooted at a single `parent` row.
+        template <MappedTable Parent, typename... Includes>
+        [[nodiscard]] auto LoadGraph(const Parent &parent, Includes... includes);
+
+        /// @brief Finds all Target rows linked to `source` via a many-to-many JoinTable in a single JOIN query.
+        template <MappedTable Target, MappedTable JoinTable, MappedTable Source>
+        [[nodiscard]] std::vector<Target> FindRelatedThrough(const Source &source);
+
+        /// @brief Batch-loads all Target rows linked to every Source in `sources` via JoinTable (zero N+1 queries).
+        template <MappedTable Target, MappedTable JoinTable, MappedTable Source>
+        [[nodiscard]] std::vector<std::vector<Target>> PreloadThrough(const std::vector<Source> &sources);
+
+        /// @brief Stages an idempotent many-to-many link row in JoinTable connecting `source` and `target`.
+        template <MappedTable JoinTable, MappedTable Source, MappedTable Target>
+        void StageLink(const Source &source, const Target &target);
+
+        /// @brief Atomically creates an idempotent many-to-many link row in JoinTable connecting `source` and `target`.
+        template <MappedTable JoinTable, MappedTable Source, MappedTable Target>
+        void Link(const Source &source, const Target &target);
+
+        /// @brief Stages deletion of the JoinTable link row connecting `source` and `target`.
+        template <MappedTable JoinTable, MappedTable Source, MappedTable Target>
+        int64_t StageUnlink(const Source &source, const Target &target);
+
+        /// @brief Atomically removes the JoinTable link row connecting `source` and `target`.
+        template <MappedTable JoinTable, MappedTable Source, MappedTable Target>
+        int64_t Unlink(const Source &source, const Target &target);
+
+        /// @brief Stages a full replacement of `source`'s JoinTable links with `targets`.
+        template <MappedTable JoinTable, MappedTable Source, MappedTable Target>
+        void StageSyncLinks(const Source &source, const std::vector<Target> &targets);
+
+        /// @brief Atomically replaces all of `source`'s JoinTable links with `targets` in a single transaction.
+        template <MappedTable JoinTable, MappedTable Source, MappedTable Target>
+        void SyncLinks(const Source &source, const std::vector<Target> &targets);
 
         /// @brief Combines two or more Select projections from this database into a heterogeneous variant stream.
         template <typename... Projections>

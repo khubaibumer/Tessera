@@ -4,7 +4,7 @@
 /// @file sqlite_dialect.hpp
 /// @brief Zero-overhead compile-time SQL dialect policy for SQLite 3.
 
-#include "dialect_concepts.hpp"
+#include "dialect/dialect_concepts.hpp"
 
 #include <optional>
 #include <string>

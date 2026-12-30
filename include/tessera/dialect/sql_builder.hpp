@@ -4,7 +4,7 @@
 /// @file sql_builder.hpp
 /// @brief Lightweight dialect-aware SQL string builder with automatic parameter numbering (? vs $N).
 
-#include "dialect_concepts.hpp"
+#include "dialect/dialect_concepts.hpp"
 
 #include <cstddef>
 #include <optional>

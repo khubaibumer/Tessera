@@ -4,8 +4,8 @@
 /// @file type_binding.hpp
 /// @brief Engine-independent C++ <-> SQL wire type bindings with compile-time dispatch and overflow safety.
 
-#include "text_codec.hpp"
-#include "wire_concepts.hpp"
+#include "core/text_codec.hpp"
+#include "core/wire_concepts.hpp"
 
 #include <chrono>
 #include <concepts>

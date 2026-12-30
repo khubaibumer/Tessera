@@ -4,12 +4,12 @@
 /// @file mock_driver.hpp
 /// @brief In-memory SQL/binding recording driver for testing multi-dialect ORM behavior without a live server.
 
-#include "../core/error.hpp"
-#include "../core/options.hpp"
-#include "../core/wire_concepts.hpp"
-#include "../dialect/dialect_concepts.hpp"
-#include "../dialect/sqlite_dialect.hpp"
-#include "driver_concepts.hpp"
+#include "core/error.hpp"
+#include "core/options.hpp"
+#include "core/wire_concepts.hpp"
+#include "dialect/dialect_concepts.hpp"
+#include "dialect/sqlite_dialect.hpp"
+#include "driver/driver_concepts.hpp"
 
 #include <cstddef>
 #include <cstdint>

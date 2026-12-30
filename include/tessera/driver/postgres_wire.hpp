@@ -7,9 +7,9 @@
 /// Header has zero libpq dependency so protocol helpers can be compiled and unit-tested even when
 /// TESSERA_ENABLE_POSTGRES is OFF.
 
-#include "../core/error.hpp"
-#include "../core/options.hpp"
-#include "../core/wire_concepts.hpp"
+#include "core/error.hpp"
+#include "core/options.hpp"
+#include "core/wire_concepts.hpp"
 
 #include <charconv>
 #include <cstddef>

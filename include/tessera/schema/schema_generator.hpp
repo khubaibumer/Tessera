@@ -4,10 +4,10 @@
 /// @file schema_generator.hpp
 /// @brief Dialect-aware DDL generation and driver-agnostic schema validation.
 
-#include "../core/error.hpp"
-#include "../core/metadata.hpp"
-#include "../dialect/dialect_concepts.hpp"
-#include "../driver/driver_concepts.hpp"
+#include "core/error.hpp"
+#include "core/metadata.hpp"
+#include "dialect/dialect_concepts.hpp"
+#include "driver/driver_concepts.hpp"
 
 #include <algorithm>
 #include <cctype>

@@ -4,8 +4,8 @@
 /// @file statement_pool.hpp
 /// @brief Generic, thread-safe, bounded prepared-statement lease pool parameterized by Driver.
 
-#include "../core/error.hpp"
-#include "driver_concepts.hpp"
+#include "core/error.hpp"
+#include "driver/driver_concepts.hpp"
 
 #include <algorithm>
 #include <cstddef>

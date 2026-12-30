@@ -4,7 +4,7 @@
 /// @file postgres_dialect.hpp
 /// @brief Zero-overhead compile-time SQL dialect policy for PostgreSQL (no libpq dependency).
 
-#include "dialect_concepts.hpp"
+#include "dialect/dialect_concepts.hpp"
 
 #include <charconv>
 #include <iterator>

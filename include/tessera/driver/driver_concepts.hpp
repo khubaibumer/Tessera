@@ -4,10 +4,10 @@
 /// @file driver_concepts.hpp
 /// @brief Zero-overhead compile-time C++20 concepts defining the Tessera storage driver contract.
 
-#include "../core/error.hpp"
-#include "../core/options.hpp"
-#include "../core/wire_concepts.hpp"
-#include "../dialect/dialect_concepts.hpp"
+#include "core/error.hpp"
+#include "core/options.hpp"
+#include "core/wire_concepts.hpp"
+#include "dialect/dialect_concepts.hpp"
 
 #include <concepts>
 #include <cstdint>

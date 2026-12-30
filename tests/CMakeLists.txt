@@ -22,7 +22,8 @@ function(tessera_add_compile_fail_test name source define_name)
             -std=c++20
             -fsyntax-only
             -DTESSERA_HAS_SQLITE=1
-            -I${CMAKE_SOURCE_DIR}/include
+            -I${PROJECT_SOURCE_DIR}/include
+            -I${PROJECT_SOURCE_DIR}/include/tessera
             -D${define_name}
             ${CMAKE_CURRENT_SOURCE_DIR}/${source}
     )
@@ -35,6 +36,7 @@ tessera_add_test(tessera_phase3_database_crud_test test_phase3_database_crud.cpp
 tessera_add_test(tessera_phase4_queries_test test_phase4_queries.cpp integration)
 tessera_add_test(tessera_phase5_advanced_test test_phase5_advanced.cpp concurrency)
 tessera_add_test(tessera_phase9_relations_joins_test test_phase9_relations_joins.cpp integration)
+tessera_add_test(tessera_phase10_tier4_graphs_test test_phase10_tier4_graphs.cpp integration)
 
 if(TESSERA_ENABLE_POSTGRES)
     tessera_add_test(tessera_phase6_postgres_test test_phase6_postgres.cpp postgres)
@@ -81,6 +83,8 @@ tessera_add_compile_fail_test(compile_fail_ro_table_write compile_fail/read_only
 tessera_add_compile_fail_test(compile_fail_ro_query_delete compile_fail/read_only_write_cases.cpp CASE_RO_QUERY_DELETE)
 tessera_add_compile_fail_test(compile_fail_ro_query_update compile_fail/read_only_write_cases.cpp CASE_RO_QUERY_UPDATE)
 tessera_add_compile_fail_test(compile_fail_ro_db_exec_raw compile_fail/read_only_write_cases.cpp CASE_RO_DB_EXEC_RAW)
+tessera_add_compile_fail_test(compile_fail_ro_write_graph compile_fail/read_only_write_cases.cpp CASE_RO_WRITE_GRAPH)
+tessera_add_compile_fail_test(compile_fail_ro_link compile_fail/read_only_write_cases.cpp CASE_RO_LINK)
 tessera_add_compile_fail_test(compile_fail_fk_type_mismatch compile_fail/invalid_foreign_key_cases.cpp CASE_FK_TYPE_MISMATCH)
 tessera_add_compile_fail_test(compile_fail_composite_fk_arity_mismatch compile_fail/invalid_foreign_key_cases.cpp CASE_COMPOSITE_FK_ARITY_MISMATCH)
 tessera_add_compile_fail_test(compile_fail_inferred_join_no_fk compile_fail/invalid_foreign_key_cases.cpp CASE_INFERRED_JOIN_NO_FK)

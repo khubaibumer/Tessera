@@ -42,7 +42,9 @@ target_compile_features(Tessera INTERFACE cxx_std_20)
 target_include_directories(Tessera
     INTERFACE
         "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>"
+        "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include/tessera>"
         "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>"
+        "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/tessera>"
 )
 
 if(TESSERA_ENABLE_SQLITE)

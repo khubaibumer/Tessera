@@ -7,8 +7,8 @@
 /// Header has zero libmysqlclient/libmariadb dependency so URI parsing and error mapping can be
 /// unit-tested even when TESSERA_ENABLE_MYSQL is OFF.
 
-#include "../core/error.hpp"
-#include "../core/options.hpp"
+#include "core/error.hpp"
+#include "core/options.hpp"
 
 #include <charconv>
 #include <cstdint>

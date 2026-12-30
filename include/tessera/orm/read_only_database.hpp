@@ -4,12 +4,13 @@
 /// @file read_only_database.hpp
 /// @brief Compile-time + runtime enforced read-only facade over Database<Driver>.
 
-#include "../query/join_builder.hpp"
-#include "../query/query_builder.hpp"
-#include "../query/relations.hpp"
-#include "../query/union_all_builder.hpp"
-#include "database.hpp"
-#include "table.hpp"
+#include "query/graph.hpp"
+#include "query/join_builder.hpp"
+#include "query/query_builder.hpp"
+#include "query/relations.hpp"
+#include "query/union_all_builder.hpp"
+#include "orm/database.hpp"
+#include "orm/table.hpp"
 
 #include <string>
 #include <utility>
@@ -234,6 +235,12 @@ namespace tessera
         using Base::Preload;
         /// @brief Batch-loads referenced Parent rows for a vector of Children without N+1 queries.
         using Base::PreloadParents;
+        /// @brief Eagerly hydrates a multi-level value tree with zero N+1 queries.
+        using Base::LoadGraph;
+        /// @brief Finds all Target rows linked to a Source via a many-to-many JoinTable.
+        using Base::FindRelatedThrough;
+        /// @brief Batch-loads all Target rows linked to a vector of Sources via a many-to-many JoinTable.
+        using Base::PreloadThrough;
         /// @brief Combines two or more Select projections into a heterogeneous variant stream.
         using Base::UnionAll;
 

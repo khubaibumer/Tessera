@@ -28,7 +28,7 @@ Tessera delivers near-1.0x performance parity with hand-written C database APIs 
   - CRTP predicate AST: `==`, `!=`, `<`, `<=`, `>`, `>=`, `&&`, `||`, `!`, `In`, `NotIn`, `IsNull`, `IsNotNull`, `Like`, `Between`.
   - `OrderBy`, `GroupBy`, `Limit`, `Offset`, aggregates (`Count`, `CountDistinct`, `Sum`, `Avg`, `Min`, `Max`), filtered `Update(Set(...))`, `Delete`, scalar & DTO `Select(...).As<DTO>()`.
   - Variadic multi-table `From<T1>().InnerJoin<T2>().LeftJoin<T3>()`, `Join` / `LeftJoin` with compile-time `TESSERA_FOREIGN_KEY` inference (single & composite keys), cross-table `.Where(...)`, `.OrderBy(...)`, `.Limit(...)`, `.Offset(...)`, `.Count()`, `.Exists()`, and nullable `std::optional` DTO extraction.
-  - Zero-overhead relationship helpers: `FindRelated`, `FindParent`, and N+1-free batched `Preload` / `PreloadParents`.
+  - Zero-overhead relationship & object-graph helpers: `FindRelated`, `FindParent`, N+1-free `Preload` / `PreloadParents`, atomic `WriteWithChildren` / `WriteGraph`, multi-level eager `LoadGraph` into pure value-type `Loaded<...>` trees, and many-to-many `FindRelatedThrough` / `PreloadThrough` / `Link` / `Unlink` / `SyncLinks`.
   - Heterogeneous `UnionAll(...).OrderBy<Col>().Limit(n).Offset(m).As<std::variant<...>>()`.
   - `Upsert` / `StageUpsert` with primary key or explicit `OnConflict(...)` targets.
   - `WhereInTemp` for huge key-set lookups without hitting SQL parameter limits.

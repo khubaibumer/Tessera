@@ -4,8 +4,8 @@
 /// @file expression.hpp
 /// @brief Zero-overhead CRTP SQL predicate AST with compile-time ownership checks and dialect rendering.
 
-#include "../core/metadata.hpp"
-#include "../dialect/sql_builder.hpp"
+#include "core/metadata.hpp"
+#include "dialect/sql_builder.hpp"
 
 #include <initializer_list>
 #include <stdexcept>

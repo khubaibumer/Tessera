@@ -4,7 +4,7 @@
 /// @file mysql_dialect.hpp
 /// @brief Zero-overhead compile-time SQL dialect policy for MySQL 8+ and MariaDB (no libmysqlclient dependency).
 
-#include "dialect_concepts.hpp"
+#include "dialect/dialect_concepts.hpp"
 
 #include <optional>
 #include <string>
