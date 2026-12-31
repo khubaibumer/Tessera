@@ -250,7 +250,7 @@ namespace tessera
         [[nodiscard]] bool IsTransactionOwner() const noexcept
         {
             const auto &owned = detail::ThreadOwnedTransactions();
-            return std::find(owned.begin(), owned.end(), static_cast<const void *>(this)) != owned.end();
+            return std::ranges::find(owned, static_cast<const void *>(this)) != owned.end();
         }
 
         /// @brief Acquires a shared reader lock unless the current thread already owns a transaction.

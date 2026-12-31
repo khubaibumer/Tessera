@@ -971,7 +971,7 @@ namespace tessera
                     if (!isTemp_)
                     {
                         const std::string_view seqCol = Column(detail::SharedSequenceMember<T>()).ColumnName();
-                        if (std::find(conflictColumns.begin(), conflictColumns.end(), seqCol) == conflictColumns.end())
+                        if (std::ranges::find(conflictColumns, seqCol) == conflictColumns.end())
                         {
                             existingKey = FindUpsertSequenceKey(item, conflictColumns);
                         }
@@ -1050,7 +1050,7 @@ namespace tessera
 
         static std::string ColumnsSetSignature(std::vector<std::string> cols)
         {
-            std::sort(cols.begin(), cols.end());
+            std::ranges::sort(cols);
             return ColumnsSignature(cols);
         }
 
