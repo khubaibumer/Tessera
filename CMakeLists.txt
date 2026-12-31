@@ -38,6 +38,7 @@ set_target_properties(Tessera PROPERTIES EXPORT_NAME tessera)
 add_library(Tessera::tessera ALIAS Tessera)
 
 target_compile_features(Tessera INTERFACE cxx_std_20)
+target_compile_options(Tessera INTERFACE $<$<CXX_COMPILER_ID:MSVC>:/Zc:preprocessor>)
 
 target_include_directories(Tessera
     INTERFACE

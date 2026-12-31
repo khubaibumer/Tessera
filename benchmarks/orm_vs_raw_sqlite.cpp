@@ -135,7 +135,8 @@ namespace
         // 2. Open + integrity + PRAGMAs
         t0 = Clock::now();
         sqlite3 *db = nullptr;
-        CheckRaw(db, sqlite3_open(dbPath.c_str(), &db), SQLITE_OK, "sqlite3_open");
+        const std::string dbPathStr = dbPath.string();
+        CheckRaw(db, sqlite3_open(dbPathStr.c_str(), &db), SQLITE_OK, "sqlite3_open");
         ExecRawSqlite(db, "PRAGMA busy_timeout = 5000;");
         {
             sqlite3_stmt *chk = nullptr;

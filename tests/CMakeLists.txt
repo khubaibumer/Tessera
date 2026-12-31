@@ -13,21 +13,18 @@ function(tessera_add_test target source label)
 endfunction()
 
 function(tessera_add_compile_fail_test name source define_name)
-    if(MSVC)
-        return()
-    endif()
+    add_library(${name}_obj OBJECT EXCLUDE_FROM_ALL ${source})
+    target_link_libraries(${name}_obj PRIVATE Tessera::tessera)
+    target_compile_definitions(${name}_obj PRIVATE ${define_name})
     add_test(
         NAME ${name}
-        COMMAND ${CMAKE_CXX_COMPILER}
-            -std=c++20
-            -fsyntax-only
-            -DTESSERA_HAS_SQLITE=1
-            -I${PROJECT_SOURCE_DIR}/include
-            -I${PROJECT_SOURCE_DIR}/include/tessera
-            -D${define_name}
-            ${CMAKE_CURRENT_SOURCE_DIR}/${source}
+        COMMAND ${CMAKE_COMMAND} --build "${CMAKE_BINARY_DIR}" --target ${name}_obj --config $<CONFIG>
     )
-    set_tests_properties(${name} PROPERTIES WILL_FAIL TRUE LABELS compile_fail)
+    set_tests_properties(${name} PROPERTIES
+        WILL_FAIL TRUE
+        LABELS compile_fail
+        RESOURCE_LOCK compile_fail_build
+    )
 endfunction()
 
 tessera_add_test(tessera_phase1_core_test test_phase1_core.cpp unit)

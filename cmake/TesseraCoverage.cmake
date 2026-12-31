@@ -65,7 +65,7 @@ add_custom_target(tessera_coverage
     COMMAND ${CMAKE_COMMAND} -E rm -rf "${_tessera_cov_dir}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${_tessera_cov_dir}"
     COMMAND ${_tessera_gcovr_common} --delete --txt "${_tessera_cov_dir}/.reset.txt"
-    COMMAND ${CMAKE_CTEST_COMMAND} --test-dir "${CMAKE_BINARY_DIR}" -C $<CONFIG> --exclude-label compile_fail --output-on-failure
+    COMMAND ${CMAKE_CTEST_COMMAND} --test-dir "${CMAKE_BINARY_DIR}" -C $<CONFIG> --output-on-failure
     COMMAND ${_tessera_gcovr_common}
         --txt --txt-summary --sort uncovered-percent
         --html-details "${_tessera_cov_dir}/index.html"

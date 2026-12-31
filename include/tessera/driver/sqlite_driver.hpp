@@ -506,7 +506,9 @@ namespace tessera
 
             try
             {
-                if (const int rc = sqlite3_open_v2(uri_.c_str(), &db_, SQLITE_OPEN_READONLY, nullptr); rc != SQLITE_OK)
+                if (const int rc = sqlite3_open_v2(
+                        uri_.c_str(), &db_, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr);
+                    rc != SQLITE_OK)
                 {
                     const auto err = detail::MakeSqliteError(db_, rc);
                     CloseHandle();
@@ -1011,14 +1013,18 @@ namespace tessera
                 }
             }
 
-            if (const int rc = sqlite3_open(uri_.c_str(), &db_); rc != SQLITE_OK)
+            static constexpr int kWritableOpenFlags =
+                SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX;
+
+            if (const int rc = sqlite3_open_v2(uri_.c_str(), &db_, kWritableOpenFlags, nullptr); rc != SQLITE_OK)
             {
                 const auto err = detail::MakeSqliteError(db_, rc);
                 CloseHandle();
                 if (rc == SQLITE_CORRUPT || rc == SQLITE_NOTADB)
                 {
                     HandleCorruption();
-                    if (const int rc2 = sqlite3_open(uri_.c_str(), &db_); rc2 != SQLITE_OK)
+                    if (const int rc2 = sqlite3_open_v2(uri_.c_str(), &db_, kWritableOpenFlags, nullptr);
+                        rc2 != SQLITE_OK)
                     {
                         throw detail::MakeSqliteError(db_, rc2);
                     }
@@ -1040,7 +1046,8 @@ namespace tessera
                     throw detail::MakeSqliteError(db_, rc, "PRAGMA quick_check;");
                 }
                 HandleCorruption();
-                if (const int rc2 = sqlite3_open(uri_.c_str(), &db_); rc2 != SQLITE_OK)
+                if (const int rc2 = sqlite3_open_v2(uri_.c_str(), &db_, kWritableOpenFlags, nullptr);
+                    rc2 != SQLITE_OK)
                 {
                     throw detail::MakeSqliteError(db_, rc2);
                 }
@@ -1114,7 +1121,8 @@ namespace tessera
             std::filesystem::remove(recoveredPath, rmEc);
 
             sqlite3 *srcDb = nullptr;
-            if (sqlite3_open_v2(path.c_str(), &srcDb, SQLITE_OPEN_READONLY, nullptr) != SQLITE_OK)
+            if (sqlite3_open_v2(path.c_str(), &srcDb, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, nullptr) !=
+                SQLITE_OK)
             {
                 if (srcDb)
                 {
@@ -1144,7 +1152,9 @@ namespace tessera
             {
                 sqlite3 *recDb = nullptr;
                 bool ok = false;
-                if (sqlite3_open(recoveredPath.c_str(), &recDb) == SQLITE_OK)
+                if (sqlite3_open_v2(recoveredPath.c_str(), &recDb,
+                                    SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nullptr) ==
+                    SQLITE_OK)
                 {
                     sqlite3_stmt *stmt = nullptr;
                     if (sqlite3_prepare_v2(recDb, "PRAGMA quick_check;", -1, &stmt, nullptr) == SQLITE_OK)

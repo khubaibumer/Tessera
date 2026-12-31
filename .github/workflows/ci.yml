@@ -107,6 +107,13 @@ jobs:
           ./build/examples/tessera_example_quickstart
           ./build/examples/tessera_example_telemetry_stream
 
+      - name: Run example smoke checks (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          .\build\examples\Release\tessera_example_quickstart.exe
+          .\build\examples\Release\tessera_example_telemetry_stream.exe
+
   postgres-live:
     name: Opt-In PostgreSQL Driver (libpq + Postgres 16)
     runs-on: ubuntu-latest
