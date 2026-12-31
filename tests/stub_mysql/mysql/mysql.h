@@ -3,6 +3,7 @@
 // when libmysqlclient-dev is not installed on the build host. Never installed or shipped.
 #pragma once
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -85,6 +86,7 @@ struct MYSQL_STMT
     MYSQL_BIND *resultBinds = nullptr;
     bool hasRow = false;
     bool fetched = false;
+    int kind = 0; // 0=count, 1=wire_probe, 2=columns, 3=fks
     my_ulonglong lastInsertId = 0;
     my_ulonglong affectedRows = 1;
 };
@@ -166,14 +168,33 @@ inline int mysql_stmt_bind_param(MYSQL_STMT *, MYSQL_BIND *) { return 0; }
 inline int mysql_stmt_execute(MYSQL_STMT *stmt)
 {
     stmt->fetched = false;
+    stmt->hasRow = false;
+    stmt->kind = 0;
     if (stmt->sql.rfind("INSERT INTO", 0) == 0)
     {
         stmt->lastInsertId = 88;
-        stmt->hasRow = false;
     }
-    else if (stmt->sql.rfind("SELECT COUNT(*)", 0) == 0)
+    else if (stmt->sql.find("wire_probe") != std::string::npos)
     {
         stmt->hasRow = true;
+        stmt->kind = 1;
+    }
+    else if (stmt->sql.find("information_schema.COLUMNS") != std::string::npos)
+    {
+        stmt->hasRow = true;
+        stmt->kind = 2;
+    }
+    else if (stmt->sql.find("INFORMATION_SCHEMA.KEY_COLUMN_USAGE") != std::string::npos)
+    {
+        stmt->hasRow = true;
+        stmt->kind = 3;
+    }
+    else if (stmt->sql.rfind("SELECT COUNT(*)", 0) == 0 ||
+             stmt->sql.find("information_schema.TABLES") != std::string::npos ||
+             stmt->sql.find("information_schema.STATISTICS") != std::string::npos)
+    {
+        stmt->hasRow = true;
+        stmt->kind = 0;
     }
     return 0;
 }
@@ -188,9 +209,33 @@ inline MYSQL_RES *mysql_stmt_result_metadata(MYSQL_STMT *stmt)
         return nullptr;
     }
     auto *res = new MYSQL_RES();
-    MYSQL_FIELD f{};
-    f.type = MYSQL_TYPE_LONGLONG;
-    res->fields.push_back(f);
+    if (stmt->kind == 0)
+    {
+        MYSQL_FIELD f{};
+        f.type = MYSQL_TYPE_LONGLONG;
+        res->fields.push_back(f);
+    }
+    else if (stmt->kind == 1)
+    {
+        MYSQL_FIELD fBool{};   fBool.type = MYSQL_TYPE_TINY; fBool.length = 1;
+        MYSQL_FIELD fInt{};    fInt.type = MYSQL_TYPE_LONGLONG;
+        MYSQL_FIELD fDbl{};    fDbl.type = MYSQL_TYPE_DOUBLE;
+        MYSQL_FIELD fTxt{};    fTxt.type = MYSQL_TYPE_STRING; fTxt.charsetnr = 33;
+        MYSQL_FIELD fBlob{};   fBlob.type = MYSQL_TYPE_BLOB; fBlob.charsetnr = 63;
+        MYSQL_FIELD fNull{};   fNull.type = MYSQL_TYPE_STRING;
+        res->fields = {fBool, fInt, fDbl, fTxt, fBlob, fNull};
+    }
+    else if (stmt->kind == 2)
+    {
+        MYSQL_FIELD fStr{}; fStr.type = MYSQL_TYPE_STRING;
+        MYSQL_FIELD fInt{}; fInt.type = MYSQL_TYPE_LONGLONG;
+        res->fields = {fStr, fStr, fInt, fInt, fInt};
+    }
+    else if (stmt->kind == 3)
+    {
+        MYSQL_FIELD fStr{}; fStr.type = MYSQL_TYPE_STRING;
+        res->fields = {fStr, fStr, fStr, fStr, fStr, fStr};
+    }
     return res;
 }
 
@@ -209,19 +254,75 @@ inline int mysql_stmt_fetch(MYSQL_STMT *stmt)
         return MYSQL_NO_DATA;
     }
     stmt->fetched = true;
-    if (stmt->resultBinds && stmt->resultBinds[0].buffer)
+    auto writeInt = [&](size_t idx, int64_t val)
     {
-        int64_t val = 88;
-        std::memcpy(stmt->resultBinds[0].buffer, &val, sizeof(val));
-        if (stmt->resultBinds[0].is_null)
+        if (stmt->resultBinds && stmt->resultBinds[idx].buffer)
         {
-            *stmt->resultBinds[0].is_null = false;
+            std::memcpy(stmt->resultBinds[idx].buffer, &val, sizeof(val));
+            if (stmt->resultBinds[idx].is_null) { *stmt->resultBinds[idx].is_null = false; }
         }
+    };
+    auto writeDbl = [&](size_t idx, double val)
+    {
+        if (stmt->resultBinds && stmt->resultBinds[idx].buffer)
+        {
+            std::memcpy(stmt->resultBinds[idx].buffer, &val, sizeof(val));
+            if (stmt->resultBinds[idx].is_null) { *stmt->resultBinds[idx].is_null = false; }
+        }
+    };
+    auto writeStr = [&](size_t idx, const std::string &val)
+    {
+        if (stmt->resultBinds && stmt->resultBinds[idx].buffer)
+        {
+            const size_t n = std::min<size_t>(val.size(), stmt->resultBinds[idx].buffer_length);
+            std::memcpy(stmt->resultBinds[idx].buffer, val.data(), n);
+            if (stmt->resultBinds[idx].length) { *stmt->resultBinds[idx].length = static_cast<unsigned long>(val.size()); }
+            if (stmt->resultBinds[idx].is_null) { *stmt->resultBinds[idx].is_null = false; }
+        }
+    };
+
+    if (stmt->kind == 0)
+    {
+        writeInt(0, 88);
+    }
+    else if (stmt->kind == 1)
+    {
+        writeInt(0, 1);
+        writeInt(1, 42);
+        writeDbl(2, 3.5);
+        writeStr(3, std::string(300, 'x')); // triggers MYSQL_DATA_TRUNCATED re-fetch path
+        writeStr(4, std::string("\xAA\xBB", 2));
+        if (stmt->resultBinds && stmt->resultBinds[5].is_null) { *stmt->resultBinds[5].is_null = true; }
+        return MYSQL_DATA_TRUNCATED;
+    }
+    else if (stmt->kind == 2)
+    {
+        writeStr(0, "id");
+        writeStr(1, "BIGINT(20)");
+        writeInt(2, 1);
+        writeInt(3, 1);
+        writeInt(4, 1);
+    }
+    else if (stmt->kind == 3)
+    {
+        writeStr(0, "fk_1");
+        writeStr(1, "parents");
+        writeStr(2, "CASCADE");
+        writeStr(3, "RESTRICT");
+        writeStr(4, "parent_id");
+        writeStr(5, "id");
     }
     return 0;
 }
 
-inline int mysql_stmt_fetch_column(MYSQL_STMT *, MYSQL_BIND *, unsigned int, unsigned long) { return 0; }
+inline int mysql_stmt_fetch_column(MYSQL_STMT *, MYSQL_BIND *bind, unsigned int, unsigned long)
+{
+    if (bind && bind->buffer && bind->buffer_length >= 300)
+    {
+        std::memset(bind->buffer, 'x', 300);
+    }
+    return 0;
+}
 inline int mysql_stmt_free_result(MYSQL_STMT *) { return 0; }
 inline int mysql_stmt_reset(MYSQL_STMT *stmt)
 {

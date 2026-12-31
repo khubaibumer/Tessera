@@ -1,0 +1,163 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (SemVer x.y.z, e.g. 0.1.0)"
+        required: true
+        type: string
+      prerelease:
+        description: "Mark as pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  validate:
+    name: Validate Version Input
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.check.outputs.tag }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate SemVer, Version Sync & Tag Availability
+        id: check
+        run: |
+          VER="${{ inputs.version }}"
+          VER="${VER#v}" # strip leading 'v' if user typed v0.1.0
+
+          if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid version '$VER'. Expected SemVer format x.y.z (e.g. 0.1.0)."
+            exit 1
+          fi
+
+          BASE_VER="${VER%%-*}"
+
+          CMAKE_VER="$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CMakeLists.txt | head -n 1)"
+          if [[ "$BASE_VER" != "$CMAKE_VER" ]]; then
+            echo "::error::Version '$VER' does not match CMakeLists.txt project VERSION '$CMAKE_VER'."
+            exit 1
+          fi
+
+          HEADER_VER="$(sed -nE 's/^#define[[:space:]]+TESSERA_VERSION_STRING[[:space:]]+"([0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' include/tessera/core/version.hpp | head -n 1)"
+          if [[ "$BASE_VER" != "$HEADER_VER" ]]; then
+            echo "::error::Version '$VER' does not match include/tessera/core/version.hpp TESSERA_VERSION_STRING '$HEADER_VER'."
+            exit 1
+          fi
+
+          TAG="v${VER}"
+          if git rev-parse "$TAG" >/dev/null 2>&1; then
+            echo "::error::Tag '$TAG' already exists!"
+            exit 1
+          fi
+
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
+  verify:
+    name: Run Full CI Verification
+    needs: validate
+    uses: ./.github/workflows/ci.yml
+
+  tag-and-publish:
+    name: Tag ${{ needs.validate.outputs.tag }} & Publish Release
+    needs: [ validate, verify ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install Packaging Dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libsqlite3-dev zip
+
+      - name: Create & Push Annotated Git Tag
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "Release $TAG"
+          git push origin "$TAG"
+
+      - name: Package Clean Source & CMake Install Archives
+        env:
+          TAG: ${{ needs.validate.outputs.tag }}
+        run: |
+          mkdir -p dist
+
+          # 1. Clean git source archives
+          git archive --format=tar.gz --prefix="tessera-${TAG}/" "$TAG" -o "dist/tessera-${TAG}.tar.gz"
+          git archive --format=zip --prefix="tessera-${TAG}/" "$TAG" -o "dist/tessera-${TAG}.zip"
+
+          # 2. Pre-staged header-only CMake package (include/ + lib/cmake/Tessera/ + licenses)
+          STAGE_DIR="${{ runner.temp }}/tessera-${TAG}-cmake-package"
+          cmake -B build-pkg -DCMAKE_BUILD_TYPE=Release -DTESSERA_BUILD_TESTS=OFF -DTESSERA_BUILD_EXAMPLES=OFF
+          cmake --install build-pkg --prefix "$STAGE_DIR"
+          cp LICENSE LICENSING.md README.md "$STAGE_DIR/"
+
+          tar -czf "dist/tessera-${TAG}-cmake-package.tar.gz" -C "${{ runner.temp }}" "tessera-${TAG}-cmake-package"
+          (cd "${{ runner.temp }}" && zip -rq "${GITHUB_WORKSPACE}/dist/tessera-${TAG}-cmake-package.zip" "tessera-${TAG}-cmake-package")
+
+          # 3. Verify staged CMake package with a standalone find_package(Tessera) consumer
+          mkdir -p "${{ runner.temp }}/release-consumer"
+          cat <<'EOF' > "${{ runner.temp }}/release-consumer/CMakeLists.txt"
+          cmake_minimum_required(VERSION 3.22)
+          project(release_consumer LANGUAGES CXX)
+          find_package(Tessera CONFIG REQUIRED)
+          add_executable(app main.cpp)
+          target_link_libraries(app PRIVATE Tessera::tessera)
+          EOF
+          cat <<'EOF' > "${{ runner.temp }}/release-consumer/main.cpp"
+          #include <tessera/tessera.hpp>
+          int main() {
+              tessera::Database db(":memory:");
+              return db.IsOpen() ? 0 : 1;
+          }
+          EOF
+          cmake -S "${{ runner.temp }}/release-consumer" \
+                -B "${{ runner.temp }}/release-consumer/build" \
+                -DCMAKE_PREFIX_PATH="$STAGE_DIR"
+          cmake --build "${{ runner.temp }}/release-consumer/build"
+          "${{ runner.temp }}/release-consumer/build/app"
+
+          # 4. Generate SHA256SUMS.txt
+          (cd dist && sha256sum \
+            "tessera-${TAG}.tar.gz" \
+            "tessera-${TAG}.zip" \
+            "tessera-${TAG}-cmake-package.tar.gz" \
+            "tessera-${TAG}-cmake-package.zip" \
+            > SHA256SUMS.txt)
+
+          {
+            echo "### Release ${TAG} Checksums (SHA256)"
+            echo '```text'
+            cat dist/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.validate.outputs.tag }}
+          name: "Tessera ${{ needs.validate.outputs.tag }}"
+          prerelease: ${{ inputs.prerelease }}
+          generate_release_notes: true
+          files: |
+            dist/tessera-${{ needs.validate.outputs.tag }}.tar.gz
+            dist/tessera-${{ needs.validate.outputs.tag }}.zip
+            dist/tessera-${{ needs.validate.outputs.tag }}-cmake-package.tar.gz
+            dist/tessera-${{ needs.validate.outputs.tag }}-cmake-package.zip
+            dist/SHA256SUMS.txt

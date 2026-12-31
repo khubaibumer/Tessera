@@ -143,6 +143,76 @@ TEST(Phase6PostgresTest, PostgresDriverContractAndOrmIntegrationWithStubLibpq)
         }
     }
     EXPECT_TRUE(sawReadOnlySet);
+
+    // Negative statementTimeoutMs rejected cleanly
+    {
+        tessera::PostgresDriver badTimeout;
+        tessera::PostgresOptions badOpts;
+        badOpts.statementTimeoutMs = -10;
+        EXPECT_THROW(badTimeout.Open("postgresql://localhost/test", badOpts), std::invalid_argument);
+    }
+
+    // searchPath session setting
+    {
+        tessera::PostgresDriver sp;
+        tessera::PostgresOptions spOpts;
+        spOpts.searchPath = "app_schema, public";
+        sp.Open("postgresql://localhost/test", spOpts);
+        EXPECT_TRUE(sp.IsOpen());
+    }
+
+    // Wire round-trip across all binder & reader column types
+    {
+        auto stmt = db.Backend().Prepare("SELECT * FROM wire_probe WHERE a=$1 AND b=$2 AND c=$3 AND d=$4 AND e=$5 AND f=$6;");
+        const std::vector<std::byte> blob{std::byte{0xAA}, std::byte{0xBB}};
+        stmt->Binder().BindNull(1);
+        stmt->Binder().BindBool(2, true);
+        stmt->Binder().BindInt64(3, 42);
+        stmt->Binder().BindDouble(4, 3.5);
+        stmt->Binder().BindText(5, "hello");
+        stmt->Binder().BindBlob(6, blob);
+
+        ASSERT_EQ(stmt->Step(), tessera::StepResult::Row);
+        const auto &r = stmt->Reader();
+        EXPECT_EQ(r.ColumnKind(0), tessera::WireValueKind::Boolean);
+        EXPECT_TRUE(r.GetBool(0));
+        EXPECT_EQ(r.ColumnKind(1), tessera::WireValueKind::Integer);
+        EXPECT_EQ(r.GetInt64(1), 42);
+        EXPECT_EQ(r.ColumnKind(2), tessera::WireValueKind::Real);
+        EXPECT_DOUBLE_EQ(r.GetDouble(2), 3.5);
+        EXPECT_EQ(r.ColumnKind(3), tessera::WireValueKind::Text);
+        EXPECT_EQ(r.GetText(3), "hello");
+        EXPECT_EQ(r.ColumnKind(4), tessera::WireValueKind::Blob);
+        EXPECT_EQ(r.GetBlob(4).size(), 2U);
+        EXPECT_TRUE(r.IsNull(5));
+        EXPECT_EQ(r.ColumnKind(5), tessera::WireValueKind::Null);
+        EXPECT_EQ(stmt->Step(), tessera::StepResult::Done);
+        stmt->Reset();
+    }
+
+    // Schema inspection methods against stub catalog responses
+    EXPECT_TRUE(db.Backend().TableExists("pg_accounts"));
+    const auto cols = db.Backend().InspectTableColumns("pg_accounts", false);
+    ASSERT_EQ(cols.size(), 1U);
+    EXPECT_EQ(cols[0].name, "id");
+    EXPECT_EQ(cols[0].declaredType, "BIGINT");
+    EXPECT_TRUE(cols[0].notNull);
+    EXPECT_EQ(cols[0].primaryKeyOrder, 1);
+    EXPECT_TRUE(cols[0].autoIncrement);
+    EXPECT_EQ(db.Backend().InspectTableColumns("pg_accounts", true).size(), 1U);
+
+    EXPECT_FALSE(db.Backend().HasUniqueConstraintOn("pg_accounts", {}, true));
+    EXPECT_TRUE(db.Backend().HasUniqueConstraintOn("pg_accounts", {"email"}, true));
+
+    const auto fks = db.Backend().InspectForeignKeys("pg_accounts");
+    ASSERT_EQ(fks.size(), 1U);
+    EXPECT_EQ(fks[0].referencedTable, "parents");
+    EXPECT_EQ(fks[0].onDelete, tessera::ReferentialAction::Cascade);
+    EXPECT_EQ(fks[0].onUpdate, tessera::ReferentialAction::Restrict);
+
+    // Closed connection throws Misuse
+    db.Close();
+    EXPECT_THROW(db.Backend().ExecuteRaw("SELECT 1;"), tessera::DatabaseError);
 }
 #else
 TEST(Phase6PostgresTest, LivePostgresSmokeTestWhenDsnProvided)

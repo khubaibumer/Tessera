@@ -477,3 +477,45 @@ TEST(Phase1CoreTest, FieldCodecsBindExtractAndRestrictions)
     EXPECT_NO_THROW(tessera::detail::CheckMemberOperation<TelemetryRow>(&BaseEntity::id, "<"));
     EXPECT_NO_THROW(tessera::detail::CheckMemberOperation<TelemetryRow>(&BaseEntity::id, "ORDER BY"));
 }
+
+TEST(Phase1CoreTest, AllErrorCategoryNamesAndMalformedTextCodecInputs)
+{
+    using tessera::ErrorCategory;
+    using tessera::ErrorCategoryName;
+
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Unknown), "Unknown");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::ConnectionFailed), "ConnectionFailed");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Misuse), "Misuse");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::ConstraintViolation), "ConstraintViolation");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Busy), "Busy");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Locked), "Locked");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Timeout), "Timeout");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Corruption), "Corruption");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::SyntaxError), "SyntaxError");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::SchemaMismatch), "SchemaMismatch");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::TypeMismatch), "TypeMismatch");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::Overflow), "Overflow");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::IoError), "IoError");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::ReadOnly), "ReadOnly");
+    EXPECT_EQ(ErrorCategoryName(ErrorCategory::TransactionError), "TransactionError");
+    EXPECT_EQ(ErrorCategoryName(static_cast<ErrorCategory>(999)), "Unknown");
+
+    // Malformed framed TextCodec payloads throw std::invalid_argument
+    EXPECT_THROW((void)tessera::TextCodec<bool>::Decode("2"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<int32_t>::Decode("not-an-int"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<double>::Decode("not-a-float"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<std::optional<int32_t>>::Decode(""), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<std::optional<int32_t>>::Decode("X"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<std::optional<int32_t>>::Decode("0extra"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<std::vector<int32_t>>::Decode("bad"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<std::vector<int32_t>>::Decode("1;99:abc"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<std::vector<int32_t>>::Decode("1;1:5extra"), std::invalid_argument);
+    using StrIntMap = std::map<std::string, int32_t>;
+    EXPECT_THROW((void)tessera::TextCodec<StrIntMap>::Decode("bad"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<StrIntMap>::Decode("1;1:a;1:1extra"), std::invalid_argument);
+    using Var = std::variant<int32_t, std::string>;
+    EXPECT_THROW((void)tessera::TextCodec<Var>::Decode("bad"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<Var>::Decode("99:x"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<Point>::Decode("1:1"), std::invalid_argument);
+    EXPECT_THROW((void)tessera::TextCodec<Point>::Decode("1:11:2extra"), std::invalid_argument);
+}

@@ -211,6 +211,59 @@ TEST(Phase8MysqlTest, MysqlDriverContractAndOrmIntegrationWithStubClient)
         }
     }
     EXPECT_TRUE(sawReadOnly);
+
+    // Wire round-trip across all binder/reader types including truncated TEXT re-fetch
+    {
+        auto stmt = db.Backend().Prepare("SELECT * FROM wire_probe WHERE a=? AND b=? AND c=? AND d=? AND e=? AND f=?;");
+        const std::vector<std::byte> blob{std::byte{0xAA}, std::byte{0xBB}};
+        stmt->Binder().BindNull(1);
+        stmt->Binder().BindBool(2, true);
+        stmt->Binder().BindInt64(3, 42);
+        stmt->Binder().BindDouble(4, 3.5);
+        stmt->Binder().BindText(5, "hello");
+        stmt->Binder().BindBlob(6, blob);
+
+        ASSERT_EQ(stmt->Step(), tessera::StepResult::Row);
+        const auto &r = stmt->Reader();
+        EXPECT_EQ(r.ColumnKind(0), tessera::WireValueKind::Boolean);
+        EXPECT_TRUE(r.GetBool(0));
+        EXPECT_EQ(r.ColumnKind(1), tessera::WireValueKind::Integer);
+        EXPECT_EQ(r.GetInt64(1), 42);
+        EXPECT_EQ(r.ColumnKind(2), tessera::WireValueKind::Real);
+        EXPECT_DOUBLE_EQ(r.GetDouble(2), 3.5);
+        EXPECT_EQ(r.ColumnKind(3), tessera::WireValueKind::Text);
+        EXPECT_EQ(r.GetText(3).size(), 300U);
+        EXPECT_EQ(r.ColumnKind(4), tessera::WireValueKind::Blob);
+        EXPECT_EQ(r.GetBlob(4).size(), 2U);
+        EXPECT_TRUE(r.IsNull(5));
+        EXPECT_EQ(r.ColumnKind(5), tessera::WireValueKind::Null);
+        EXPECT_EQ(stmt->Step(), tessera::StepResult::Done);
+        stmt->Reset();
+    }
+
+    // Schema inspection methods against stub INFORMATION_SCHEMA responses
+    EXPECT_TRUE(db.Backend().TableExists("my_accounts"));
+    EXPECT_TRUE(db.Backend().InspectTableColumns("my_accounts", true).empty());
+    const auto cols = db.Backend().InspectTableColumns("my_accounts", false);
+    ASSERT_EQ(cols.size(), 1U);
+    EXPECT_EQ(cols[0].name, "id");
+    EXPECT_EQ(cols[0].declaredType, "BIGINT");
+    EXPECT_TRUE(cols[0].notNull);
+    EXPECT_EQ(cols[0].primaryKeyOrder, 1);
+    EXPECT_TRUE(cols[0].autoIncrement);
+
+    EXPECT_FALSE(db.Backend().HasUniqueConstraintOn("my_accounts", {}, true));
+    EXPECT_TRUE(db.Backend().HasUniqueConstraintOn("my_accounts", {"email"}, true));
+
+    const auto fks = db.Backend().InspectForeignKeys("my_accounts");
+    ASSERT_EQ(fks.size(), 1U);
+    EXPECT_EQ(fks[0].referencedTable, "parents");
+    EXPECT_EQ(fks[0].onDelete, tessera::ReferentialAction::Cascade);
+    EXPECT_EQ(fks[0].onUpdate, tessera::ReferentialAction::Restrict);
+
+    // Closed connection throws Misuse
+    db.Close();
+    EXPECT_THROW(db.Backend().ExecuteRaw("SELECT 1;"), tessera::DatabaseError);
 }
 #else
 TEST(Phase8MysqlTest, LiveMysqlSmokeTestWhenDsnProvided)

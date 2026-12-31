@@ -138,15 +138,40 @@ inline PGresult *PQexecPrepared(PGconn *conn,
         r->errorMessage = "connection closed";
         return r;
     }
-    // If the most recently prepared query is a SELECT or RETURNING, emit one synthetic row for smoke checks.
-    if (!conn->preparedSql.empty() &&
-        (conn->preparedSql.back().find("RETURNING") != std::string::npos ||
-         conn->preparedSql.back().rfind("SELECT COUNT(*)", 0) == 0))
+    if (!conn->preparedSql.empty())
     {
-        r->status = PGRES_TUPLES_OK;
-        r->colTypes = {20};
-        r->colFormats = {0};
-        r->rows = {{{false, "77"}}};
+        const std::string &sql = conn->preparedSql.back();
+        if (sql.find("RETURNING") != std::string::npos ||
+            sql.rfind("SELECT COUNT(*)", 0) == 0 ||
+            sql.find("FROM pg_class c") != std::string::npos ||
+            sql.find("FROM pg_index ix") != std::string::npos)
+        {
+            r->status = PGRES_TUPLES_OK;
+            r->colTypes = {20};
+            r->colFormats = {0};
+            r->rows = {{{false, "77"}}};
+        }
+        else if (sql.find("wire_probe") != std::string::npos)
+        {
+            r->status = PGRES_TUPLES_OK;
+            r->colTypes = {16, 20, 701, 25, 17, 25};
+            r->colFormats = {0, 0, 0, 0, 0, 0};
+            r->rows = {{{false, "t"}, {false, "42"}, {false, "3.5"}, {false, "hello"}, {false, "\\xaabb"}, {true, ""}}};
+        }
+        else if (sql.find("FROM pg_attribute a") != std::string::npos)
+        {
+            r->status = PGRES_TUPLES_OK;
+            r->colTypes = {25, 25, 16, 20, 16};
+            r->colFormats = {0, 0, 0, 0, 0};
+            r->rows = {{{false, "id"}, {false, "BIGINT"}, {false, "t"}, {false, "1"}, {false, "t"}}};
+        }
+        else if (sql.find("FROM pg_constraint con") != std::string::npos)
+        {
+            r->status = PGRES_TUPLES_OK;
+            r->colTypes = {25, 25, 25, 25, 25, 25};
+            r->colFormats = {0, 0, 0, 0, 0, 0};
+            r->rows = {{{false, "fk_1"}, {false, "parents"}, {false, "c"}, {false, "r"}, {false, "parent_id"}, {false, "id"}}};
+        }
     }
     return r;
 }
