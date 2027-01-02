@@ -70,6 +70,7 @@ doxygen_add_docs(tessera_docs
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/features.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/docs/best_practices.md"
     "${CMAKE_CURRENT_SOURCE_DIR}/LICENSING.md"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs/google5c4f24b0bf70cc96"
     "${CMAKE_CURRENT_SOURCE_DIR}/CONTRIBUTING.md"
     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     COMMENT "Generating Tessera API reference (Doxygen) -> ${CMAKE_CURRENT_BINARY_DIR}/docs/html"
